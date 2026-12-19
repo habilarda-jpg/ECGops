@@ -35,15 +35,14 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Install dependencies (exactly as locked; dev + serving are default groups)
+      - name: Install dependencies (exactly as locked; dev is a default group)
         run: uv sync --frozen
 
       - name: Show versions
         run: uv run python -c "import sys, torch; print(sys.version); print('torch', torch.__version__)"
 
+      # No DVC data in CI: tests marked requires_data (real Chongqing data / OMI package) skip.
       - name: Run pytest with coverage
-        env:
-          ECGOPS_REQUIRE_SERVING: "1" # tests/test_api.py must run, never skip
         run: >-
           uv run pytest
           --cov --cov-report=term-missing

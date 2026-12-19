@@ -33,7 +33,7 @@ jobs:
       - name: Check uv.lock matches pyproject.toml
         run: uv lock --check
 
-      - name: Install dependencies (exactly as locked; serving is a default group, so mypy sees FastAPI)
+      - name: Install dependencies (exactly as locked)
         run: uv sync --frozen
 
       - name: Ruff lint
