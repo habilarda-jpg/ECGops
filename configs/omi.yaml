@@ -1,0 +1,54 @@
+# Hydra config of the OMI model (Chongqing median beats), used by
+#   uv run evaluate-omi                     # verify the ported ensemble, write reports/
+#   uv run train-omi train.split=full train.seed=42 train.stop=auc
+# Data and the package are pulled with DVC (data/raw/chongqing, artifacts/omi_package).
+seed: 42
+
+paths:
+  package_dir: artifacts/omi_package            # models/ (3 .pt + model_card.json), reference/, data/
+  balanced_list: artifacts/omi_package/data/balanced_set_ECG_list.csv
+  med_dir: data/raw/chongqing/med_data          # 19,955 median beats (.med)
+  train_csv: data/raw/chongqing/train.csv
+  test_csv: data/raw/chongqing/test.csv         # hidden-label platform test set (1,995 ECGs)
+
+inference:
+  device: auto                    # auto = cuda > mps > cpu, or e.g. cpu
+  batch_size: 64                  # small: fits a 3.4 GB RAM machine
+  weights: [4, 8]                 # cost weights W; decision OMI if p >= 1/(1+W)
+
+evaluate:
+  out_dir: reports/omi            # test.csv probabilities + 0/1 submission files per W
+  report: reports/omi_verification.json
+  # Acceptance criteria from artifacts/omi_package/PACKAGE_README.md (expected values themselves
+  # are read from models/model_card.json and reference/, never from here).
+  auc_tolerance: 0.001
+  prob_tolerance: 1.0e-4
+  max_decision_diffs: {W4: 0, W8: 1}  # one test.csv ECG lies within 1e-4 of the W8 threshold
+
+train:                            # port of code_reference/exp.py (arch=baseline, med input, 2 classes)
+  name: omi-${train.split}-s${train.seed}
+  split: full                     # full: train.csv minus dev_val/test_int patients | bal: dev_train
+  wfn: 1.0                        # class weight of OMI in the cross-entropy
+  seed: 42
+  stop: auc                       # loss | auc: early-stopping criterion on the validation set
+  patience: 10
+  epochs: 70
+  lr: 1.0e-4
+  weight_decay: 0.01
+  batch_size: 32
+  t_max: 20                       # CosineAnnealingLR period
+  p_drop: 0.3
+  torch_threads: 2
+  limit: null                     # smoke tests: use only this many ECGs per split
+  out_dir: models/omi             # never artifacts/omi_package (train-omi refuses that)
+
+tracking:                         # same layout as configs/config.yaml (ecgops.tracking)
+  mlflow:
+    enabled: true
+    tracking_uri: http://localhost:5000
+    experiment_name: ecgops-omi
+    registered_model_name: ecg-omi-ensemble
+    connect_timeout: 10
+  wandb:
+    enabled: false
+    project: ecgops

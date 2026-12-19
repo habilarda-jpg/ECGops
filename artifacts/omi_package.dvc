@@ -1,0 +1,6 @@
+outs:
+- md5: 5f35cff8ed22cfb8cc442a24fca92bf8.dir
+  size: 11084241
+  nfiles: 20
+  hash: md5
+  path: omi_package

@@ -1,0 +1,106 @@
+{
+  "device": "cpu",
+  "members": [
+    "fullA-s42.pt",
+    "fullA-s1.pt",
+    "fullA-s2.pt"
+  ],
+  "test_int": {
+    "n": 461,
+    "n_omi": 228,
+    "auc": 0.8799977411339507,
+    "reference_auc": 0.8799977411339507,
+    "auc_difference": 0.0,
+    "W4": {
+      "threshold": 0.2,
+      "called": 155,
+      "sens": 0.6140350877192983,
+      "spec": 0.9356223175965666,
+      "ppv": 0.9032258064516129,
+      "npv": 0.7124183006535948,
+      "acc": 0.7765726681127982,
+      "f1": 0.7310704960835509,
+      "tp": 140,
+      "tn": 218,
+      "fp": 15,
+      "fn": 88
+    },
+    "W8": {
+      "threshold": 0.1111111111111111,
+      "called": 249,
+      "sens": 0.8245614035087719,
+      "spec": 0.7381974248927039,
+      "ppv": 0.7550200803212851,
+      "npv": 0.8113207547169812,
+      "acc": 0.7809110629067245,
+      "f1": 0.7882599580712788,
+      "tp": 188,
+      "tn": 172,
+      "fp": 61,
+      "fn": 40
+    }
+  },
+  "test_csv": {
+    "n": 1995,
+    "files": [
+      "submission_W4.csv",
+      "submission_W8.csv",
+      "test_csv_probs.csv"
+    ]
+  },
+  "comparison": {
+    "test_int_max_abs_dp": 5.44486999515259e-07,
+    "test_csv_max_abs_dp": 5.639486312797315e-07,
+    "W4": {
+      "called": 253,
+      "reference_called": 253,
+      "model_card_called": 253,
+      "n_differences": 0,
+      "differences": []
+    },
+    "W8": {
+      "called": 569,
+      "reference_called": 569,
+      "model_card_called": 569,
+      "n_differences": 0,
+      "differences": []
+    }
+  },
+  "checks": {
+    "state_dicts_strict": {
+      "value": [
+        "fullA-s42.pt",
+        "fullA-s1.pt",
+        "fullA-s2.pt"
+      ],
+      "target": "strict=True",
+      "ok": true
+    },
+    "test_int_auc": {
+      "value": 0.8799977411339507,
+      "target": "0.88 +- 0.001",
+      "ok": true
+    },
+    "test_int_max_abs_dp": {
+      "value": 5.44486999515259e-07,
+      "target": "< 0.0001",
+      "ok": true
+    },
+    "test_csv_max_abs_dp": {
+      "value": 5.639486312797315e-07,
+      "target": "< 0.0001",
+      "ok": true
+    },
+    "W4_decisions": {
+      "value": "253 called, 0 differences",
+      "target": "253 called, <= 0 differences",
+      "ok": true
+    },
+    "W8_decisions": {
+      "value": "569 called, 0 differences",
+      "target": "569 called, <= 1 differences",
+      "ok": true
+    }
+  },
+  "all_ok": true
+}
