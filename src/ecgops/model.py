@@ -1,93 +1,70 @@
-"""VGG-style 1D convolutional network for heartbeat classification."""
+"""Baseline CNN of Du et al. 2026 (Sci Data), Fig. 9: the architecture of the OMI ensemble.
+
+Copied from artifacts/omi_package/code_reference/model.py. Layer names (c1..c10, pool, act, drop,
+fc) are unchanged so the package state_dicts load with ``strict=True``.
+
+Every conv: Conv1d(in, out, kernel=71, stride=1, padding=35) -> ReLU -> Dropout(p).
+Three dense-style blocks; inside a block the outputs are concatenated (DenseNet-like),
+MaxPool(2) after conv1, conv4 and conv7.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 import torch
 from torch import nn
 
 
-class VGG1D(nn.Module):
-    """A VGG16-inspired CNN for single-lead ECG beats of shape (batch, 1, 187).
+def conv(i: int, o: int) -> nn.Conv1d:
+    return nn.Conv1d(i, o, kernel_size=71, stride=1, padding=35)
 
-    Like VGG16 it stacks blocks of small (kernel 3) convolutions with "same" padding, each
-    block followed by max-pooling that halves the length while the channel count grows. The
-    differences from the original 2D VGG16 (ImageNet, 224x224x3 images):
 
-    * 1D instead of 2D: ``Conv1d``/``MaxPool1d`` slide along time, not across an image.
-    * Smaller: 4 configurable blocks with 32-256 channels (VGG16: 5 blocks, 64-512 channels,
-      ~138M parameters) because a beat has only 187 samples and the dataset ~15k rows.
-    * ``BatchNorm1d`` after every convolution (VGG16 predates batch norm); it stabilises and
-      speeds up training. Conv biases are dropped because batch norm adds its own shift.
-    * ``AdaptiveAvgPool1d(1)`` (global average pooling) replaces flattening the feature map,
-      so the classifier does not depend on the input length and has far fewer weights.
-    * One small hidden layer instead of two 4096-unit layers, and a single output logit for
-      binary normal/abnormal classification instead of 1000 class scores. Apply a sigmoid
-      (or use ``BCEWithLogitsLoss``) to turn the logit into a probability.
-    """
-
-    def __init__(
-        self,
-        in_channels: int = 1,
-        channels: Sequence[int] = (32, 64, 128, 256),
-        convs_per_block: int | Sequence[int] = 2,
-        kernel_size: int = 3,
-        hidden_dim: int = 128,
-        dropout: float = 0.5,
-    ) -> None:
+class BaselineCNN(nn.Module):
+    def __init__(self, in_len: int = 500, n_classes: int = 2, p_drop: float = 0.3) -> None:
         super().__init__()
-        if kernel_size % 2 == 0:
-            raise ValueError("kernel_size must be odd so padding keeps the signal length.")
-        if isinstance(convs_per_block, int):
-            convs_per_block = [convs_per_block] * len(channels)
-        if len(convs_per_block) != len(channels):
-            raise ValueError("convs_per_block needs one entry per block in channels.")
+        self.c1, self.c2, self.c3 = conv(12, 32), conv(32, 32), conv(64, 32)
+        self.c4, self.c5, self.c6 = conv(96, 32), conv(32, 24), conv(56, 24)
+        self.c7, self.c8, self.c9 = conv(80, 24), conv(24, 16), conv(40, 16)
+        self.c10 = conv(56, 16)
+        self.pool, self.act, self.drop = nn.MaxPool1d(2), nn.ReLU(), nn.Dropout(p_drop)
+        length = in_len // 2 // 2 // 2
+        self.feat_dim = 16 * length
+        self.fc = nn.Linear(self.feat_dim, n_classes)
 
-        layers: list[nn.Module] = []
-        current = in_channels
-        for out_channels, n_convs in zip(channels, convs_per_block, strict=True):
-            for _ in range(n_convs):
-                layers += [
-                    nn.Conv1d(
-                        current, out_channels, kernel_size, padding=kernel_size // 2, bias=False
-                    ),
-                    nn.BatchNorm1d(out_channels),
-                    nn.ReLU(inplace=True),
-                ]
-                current = out_channels
-            layers.append(nn.MaxPool1d(kernel_size=2))  # halves the length: 187->93->46->23->11
+    def block(self, x: torch.Tensor, c: nn.Module) -> torch.Tensor:
+        out: torch.Tensor = self.drop(self.act(c(x)))
+        return out
 
-        self.features = nn.Sequential(*layers)
-        self.pool = nn.AdaptiveAvgPool1d(1)  # (batch, C, L) -> (batch, C, 1)
-        self.classifier = nn.Sequential(
-            nn.Flatten(),
-            nn.Dropout(dropout),
-            nn.Linear(current, hidden_dim),
-            nn.ReLU(inplace=True),
-            nn.Dropout(dropout),
-            nn.Linear(hidden_dim, 1),
-        )
+    def features(self, x: torch.Tensor) -> torch.Tensor:
+        """Deep features (input of fc), shape (N, 16 * in_len // 8)."""
+        a1 = self.pool(self.block(x, self.c1))  # 32
+        a2 = self.block(a1, self.c2)
+        k = torch.cat([a1, a2], 1)  # 64
+        a3 = self.block(k, self.c3)
+        k = torch.cat([k, a3], 1)  # 96
+        b1 = self.pool(self.block(k, self.c4))  # 32
+        b2 = self.block(b1, self.c5)
+        k = torch.cat([b1, b2], 1)  # 56
+        b3 = self.block(k, self.c6)
+        k = torch.cat([k, b3], 1)  # 80
+        c1 = self.pool(self.block(k, self.c7))  # 24
+        c2 = self.block(c1, self.c8)
+        k = torch.cat([c1, c2], 1)  # 40
+        c3 = self.block(k, self.c9)
+        k = torch.cat([k, c3], 1)  # 56
+        return self.block(k, self.c10).flatten(1)  # 16 * L
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Map a batch (batch, 1, 187) to one logit per beat, shape (batch,)."""
-        logits: torch.Tensor = self.classifier(self.pool(self.features(x)))
-        return logits.squeeze(-1)
+        logits: torch.Tensor = self.fc(self.features(x))
+        return logits
 
 
-def build_model(model_cfg: Mapping[str, Any]) -> VGG1D:
-    """Create a VGG1D from the ``model`` section of the Hydra config (or a checkpoint)."""
-    convs = model_cfg["convs_per_block"]
-    return VGG1D(
-        in_channels=model_cfg["in_channels"],
-        channels=list(model_cfg["channels"]),
-        convs_per_block=convs if isinstance(convs, int) else list(convs),
-        kernel_size=model_cfg["kernel_size"],
-        hidden_dim=model_cfg["hidden_dim"],
-        dropout=model_cfg["dropout"],
+def build_model(model_cfg: Mapping[str, Any]) -> BaselineCNN:
+    """BaselineCNN from configs/model/omi_cnn.yaml (in_len, n_classes, p_drop)."""
+    return BaselineCNN(
+        in_len=int(model_cfg["in_len"]),
+        n_classes=int(model_cfg["n_classes"]),
+        p_drop=float(model_cfg["p_drop"]),
     )
-
-
-def count_parameters(model: nn.Module) -> int:
-    return sum(p.numel() for p in model.parameters() if p.requires_grad)

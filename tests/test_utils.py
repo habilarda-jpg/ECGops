@@ -4,7 +4,7 @@ import importlib
 
 import torch
 
-from ecgops.utils import PROJECT_ROOT, abs_path, flatten_dict, seed_everything
+from ecgops.utils import PROJECT_ROOT, abs_path, flatten_dict, seed_everything, select_device
 
 
 def test_flatten_dict():
@@ -37,3 +37,12 @@ def test_seed_everything_makes_torch_repeatable():
     first = torch.rand(3)
     seed_everything(7)
     assert torch.equal(first, torch.rand(3))
+
+
+def test_select_device(monkeypatch):
+    assert select_device("cpu") == torch.device("cpu")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    assert select_device("auto") == torch.device("cpu")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    assert select_device("auto") == torch.device("cuda")

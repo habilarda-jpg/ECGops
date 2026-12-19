@@ -1,0 +1,5 @@
+# BaselineCNN (Du et al. 2026, Fig. 9; src/ecgops/model.py). The layer layout is fixed by the
+# released weights; only these arguments are configurable.
+in_len: ${data.n_samples}
+n_classes: 2
+p_drop: 0.3

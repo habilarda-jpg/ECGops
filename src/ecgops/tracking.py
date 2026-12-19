@@ -7,6 +7,7 @@ then, so it need not be installed otherwise: ``uv sync --group wandb``).
 
 from __future__ import annotations
 
+import logging
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -14,10 +15,11 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import mlflow
-from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 
 from ecgops.utils import flatten_dict, git_info
+
+log = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -40,9 +42,7 @@ def mlflow_server_reachable(tracking_uri: str, timeout: float, log_failure: bool
     except (urllib.error.URLError, OSError) as exc:  # HTTPError (e.g. 403) is a URLError
         if not log_failure:
             return False
-        logger.warning(
-            "MLflow server {} unusable ({}); continuing without MLflow.", tracking_uri, exc
-        )
+        log.warning("MLflow server %s unusable (%s); continuing without MLflow.", tracking_uri, exc)
         return False
 
 
@@ -89,7 +89,7 @@ class ExperimentTracker:
                 job_type=self.run_type,
                 config={**params, "git_commit": git["commit"], "git_branch": git["branch"]},
             )
-            logger.info("W&B run {}", self._wandb_run.url)
+            log.info("W&B run %s", self._wandb_run.url)
         return self
 
     def _start_mlflow_run(self, params: dict[str, Any], tags: dict[str, str]) -> None:
@@ -100,8 +100,8 @@ class ExperimentTracker:
         self.run_id = run.info.run_id
         mlflow.log_params(params)
         mlflow.log_text(OmegaConf.to_yaml(self.cfg, resolve=True), "config.yaml")
-        logger.info(
-            "MLflow run {} in experiment '{}' ({})",
+        log.info(
+            "MLflow run %s in experiment '%s' (%s)",
             self.run_id,
             mlflow_cfg.experiment_name,
             mlflow_cfg.tracking_uri,
@@ -119,7 +119,7 @@ class ExperimentTracker:
         try:
             return fn(*args, **kwargs)
         except Exception as exc:  # network failures surface as several exception types
-            logger.warning("MLflow {} failed ({}); continuing without MLflow.", action, exc)
+            log.warning("MLflow %s failed (%s); continuing without MLflow.", action, exc)
             self.use_mlflow = False
             return None
 

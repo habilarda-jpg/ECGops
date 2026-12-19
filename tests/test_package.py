@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-MODULES = ["data", "model", "train", "evaluate", "tracking", "utils", "api", "monitoring"]
+MODULES = ["data", "model", "ensemble", "train", "evaluate", "tracking", "utils"]
 
 
 def test_package_imports():

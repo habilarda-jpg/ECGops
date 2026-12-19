@@ -1,0 +1,9 @@
+# Chongqing ACS dataset (src/ecgops/data.py).
+balanced_list: ${package_dir}/data/balanced_set_ECG_list.csv  # split: dev_train/dev_val/test_int
+med_dir: data/raw/chongqing/med_data   # 19,955 median beats (.med)
+train_csv: data/raw/chongqing/train.csv
+test_csv: data/raw/chongqing/test.csv  # hidden-label platform test set (1,995 ECGs)
+# .med format: int16 little-endian microvolts, n_samples x n_leads interleaved
+n_samples: 500
+n_leads: 12
+clip_mv: 10.0                          # amplitudes clipped to +-clip_mv after /1000

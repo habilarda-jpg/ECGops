@@ -1,35 +1,27 @@
-"""Tests for the Hydra configs in configs/: composition, defaults and CLI-style overrides."""
+"""The Hydra configs in configs/: composition, interpolation and CLI-style overrides."""
+
+from __future__ import annotations
 
 import pytest
 from hydra.errors import ConfigCompositionException
 
-from ecgops.model import build_model
 
-
-def test_config_composes_with_overrides(compose_cfg):
-    cfg = compose_cfg(["training.epochs=3", "training.lr=5e-4"])
-    assert cfg.training.epochs == 3
-    assert cfg.training.lr == 5e-4
-    assert cfg.model.channels == [32, 64, 128, 256]
-    assert build_model(cfg.model)
-
-
-def test_default_config_has_every_section(compose_cfg):
+def test_config_composes_with_defaults(compose_cfg) -> None:
     cfg = compose_cfg()
-    assert {"seed", "data", "model", "training", "evaluation", "tracking", "model_out"} <= set(cfg)
-    assert cfg.data.val_size + cfg.data.test_size < 1
-    assert cfg.model.kernel_size % 2 == 1
-    assert cfg.tracking.wandb.enabled is False
+    assert cfg.training.seed == cfg.seed == 42
+    assert cfg.training.name == "omi-full-s42"
+    assert cfg.model.in_len == cfg.data.n_samples == 500
+    assert cfg.data.balanced_list.startswith(cfg.package_dir)
+    assert list(cfg.evaluation.weights) == [4, 8]
+    assert cfg.inference.batch_size == 64
 
 
-def test_nested_list_and_bool_overrides(compose_cfg):
-    cfg = compose_cfg(["model.channels=[8,16]", "tracking.mlflow.enabled=false", "+extra=1"])
-    assert cfg.model.channels == [8, 16]
-    assert cfg.tracking.mlflow.enabled is False
-    assert cfg.extra == 1
+def test_overrides_propagate(compose_cfg) -> None:
+    cfg = compose_cfg(["seed=1", "training.split=bal", "training.lr=5e-4"])
+    assert cfg.training.seed == 1 and cfg.training.name == "omi-bal-s1"
+    assert cfg.training.lr == 5e-4
 
 
-def test_unknown_key_override_is_rejected(compose_cfg):
-    # Without the "+" prefix Hydra refuses keys that are not in the config (catches typos).
+def test_unknown_key_is_rejected(compose_cfg) -> None:
     with pytest.raises(ConfigCompositionException):
-        compose_cfg(["training.epocs=3"])
+        compose_cfg(["training.not_a_key=1"])

@@ -1,6 +1,18 @@
-batch_size: 64
-lr: 1.0e-3
-weight_decay: 1.0e-4             # AdamW decoupled weight decay
-epochs: 20
-early_stopping_patience: 5       # stop after this many epochs without a val_loss improvement
-num_workers: 0                   # DataLoader workers (0 is safest on Windows)
+# Port of code_reference/exp.py (arch=baseline, med input, 2 classes). The ensemble members were
+# trained with split=full wfn=1 stop=auc and seeds 42 / 1 / 2.
+name: omi-${training.split}-s${training.seed}
+split: full               # full: train.csv minus dev_val/test_int patients | bal: dev_train
+wfn: 1.0                  # class weight of OMI in the cross-entropy
+seed: ${seed}
+stop: auc                 # loss | auc: early-stopping criterion on the validation set
+patience: 10
+min_delta: 1.0e-4         # an epoch must improve the criterion by more than this
+epochs: 70
+lr: 1.0e-4
+weight_decay: 0.01        # Adam L2
+batch_size: 32
+eval_batch_size: 256      # validation / prediction chunks
+t_max: 20                 # CosineAnnealingLR period
+torch_threads: 2
+limit: null               # smoke tests: use only this many ECGs per split
+out_dir: models/omi       # never inside package_dir (train refuses that)

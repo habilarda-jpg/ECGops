@@ -1,4 +1,4 @@
-"""The final OMI model: mean P(OMI) of the 3 BaselineCNN members listed in model_card.json.
+"""The final OMI model: mean P(OMI) of the BaselineCNN members listed in model_card.json.
 
 Recipe (PACKAGE_README.md): each member in eval mode, softmax(logits)[:, 1] = P(OMI), ensemble =
 mean of the members. Decision with cost weight W (a missed OMI costs W false alarms): OMI if
@@ -8,32 +8,21 @@ p >= 1 / (1 + W); W4 (threshold 0.2) is the default, W8 (0.111) the high-sensiti
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+import logging
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
 import torch.nn.functional as F
-from loguru import logger
 from sklearn.metrics import roc_auc_score
 
-from ecgops.omi.chongqing import iter_median_batches
-from ecgops.omi.omi_cnn import BaselineCNN
+from ecgops.data import DEFAULT_FORMAT, MedFormat, iter_median_batches
+from ecgops.model import BaselineCNN, build_model
+from ecgops.utils import select_device
 
-DEFAULT_BATCH_SIZE = 64  # small on purpose: the target PC has 3.4 GB RAM
-
-
-def select_device(preference: str = "auto") -> torch.device:
-    """``auto``: CUDA if available, else Apple MPS, else CPU. Any other value is used as given."""
-    if preference != "auto":
-        return torch.device(preference)
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    mps = getattr(torch.backends, "mps", None)
-    if mps is not None and mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")
+log = logging.getLogger(__name__)
 
 
 def threshold_for(w: float) -> float:
@@ -81,6 +70,13 @@ def safe_auc(y: np.ndarray, p: np.ndarray) -> float:
     return float(roc_auc_score(y, p)) if len(np.unique(y)) > 1 else float("nan")
 
 
+def load_model_card(package_dir: str | Path) -> dict[str, Any]:
+    card: dict[str, Any] = json.loads(
+        (Path(package_dir) / "models" / "model_card.json").read_text()
+    )
+    return card
+
+
 class OMIEnsemble:
     """Load the package members (strict state_dict load) and average their P(OMI)."""
 
@@ -88,8 +84,9 @@ class OMIEnsemble:
         self,
         models: Sequence[BaselineCNN],
         device: torch.device,
-        batch_size: int = DEFAULT_BATCH_SIZE,
+        batch_size: int,
         member_names: Sequence[str] = (),
+        fmt: MedFormat = DEFAULT_FORMAT,
     ) -> None:
         if not models:
             raise ValueError("the ensemble needs at least one model")
@@ -97,13 +94,16 @@ class OMIEnsemble:
         self.device = device
         self.batch_size = batch_size
         self.member_names = list(member_names)
+        self.fmt = fmt
 
     @classmethod
     def from_package(
         cls,
         package_dir: str | Path,
+        model_cfg: Mapping[str, Any],
+        batch_size: int,
         device: str | torch.device = "auto",
-        batch_size: int = DEFAULT_BATCH_SIZE,
+        fmt: MedFormat = DEFAULT_FORMAT,
     ) -> OMIEnsemble:
         """Build the ensemble from <package_dir>/models/model_card.json and its member .pt files."""
         models_dir = Path(package_dir) / "models"
@@ -112,11 +112,12 @@ class OMIEnsemble:
         models = []
         for member in card["members"]:
             state = torch.load(models_dir / member, map_location="cpu", weights_only=True)
-            model = BaselineCNN()
-            model.load_state_dict(state, strict=True)
+            model = build_model(model_cfg)
+            model.load_state_dict(state, strict=True)  # raises on any missing/unexpected key
+            log.info("Loaded member %s (strict state_dict)", member)
             models.append(model)
-        logger.info("Loaded OMI ensemble {} on {}", card["members"], dev)
-        return cls(models, dev, batch_size=batch_size, member_names=card["members"])
+        log.info("OMI ensemble of %d members on %s, batch size %d", len(models), dev, batch_size)
+        return cls(models, dev, batch_size, member_names=card["members"], fmt=fmt)
 
     @torch.no_grad()
     def _batch_proba(self, x: np.ndarray) -> np.ndarray:
@@ -125,26 +126,20 @@ class OMIEnsemble:
         return np.mean(member_p, axis=0)
 
     def predict_proba_batches(self, batches: Iterable[np.ndarray]) -> np.ndarray:
-        """P(OMI) for an iterable of (n, 12, 500) batches, concatenated in order."""
+        """P(OMI) for an iterable of (n, leads, samples) batches, concatenated in order."""
         for m in self.models:
             m.eval()
         parts = [self._batch_proba(b) for b in batches]
         return np.concatenate(parts) if parts else np.empty(0, dtype=np.float32)
 
     def predict_proba(self, x: np.ndarray) -> np.ndarray:
-        """P(OMI) for an (N, 12, 500) float32 array, in chunks of ``batch_size``."""
-        if x.ndim != 3 or x.shape[1] != 12:
-            raise ValueError(f"expected (N, 12, L), got {x.shape}")
+        """P(OMI) for an (N, leads, samples) float32 array, in chunks of ``batch_size``."""
+        if x.ndim != 3 or x.shape[1] != self.fmt.n_leads:
+            raise ValueError(f"expected (N, {self.fmt.n_leads}, L), got {x.shape}")
         bs = self.batch_size
         return self.predict_proba_batches(x[i : i + bs] for i in range(0, len(x), bs))
 
     def predict_med_files(self, med_dir: str | Path, names: Sequence[str]) -> np.ndarray:
         """P(OMI) for .med files, read from disk batch by batch (low memory)."""
-        return self.predict_proba_batches(iter_median_batches(med_dir, names, self.batch_size))
-
-
-def load_model_card(package_dir: str | Path) -> dict[str, Any]:
-    card: dict[str, Any] = json.loads(
-        (Path(package_dir) / "models" / "model_card.json").read_text()
-    )
-    return card
+        batches = iter_median_batches(med_dir, names, self.batch_size, self.fmt)
+        return self.predict_proba_batches(batches)

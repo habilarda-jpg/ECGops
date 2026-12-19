@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import random
 import subprocess
@@ -13,8 +14,8 @@ from typing import Any
 
 import numpy as np
 import torch
-from hydra.core.hydra_config import HydraConfig
-from loguru import logger
+
+log = logging.getLogger(__name__)
 
 # Where the project lives. With the editable install (uv sync) this file sits in
 # <repo>/src/ecgops/, so the repo root is two levels up. Inside Docker the package is
@@ -34,7 +35,11 @@ def abs_path(path: str | Path) -> Path:
 
 
 def seed_everything(seed: int) -> None:
-    """Seed Python, NumPy and PyTorch so runs are repeatable."""
+    """Seed Python, NumPy and PyTorch so runs are repeatable.
+
+    NumPy + torch.manual_seed is the seeding of code_reference/common.py, so CPU runs reproduce
+    the research code.
+    """
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -43,10 +48,17 @@ def seed_everything(seed: int) -> None:
     torch.backends.cudnn.benchmark = False
 
 
-def get_device() -> torch.device:
-    """Use the GPU when one is available, otherwise the CPU."""
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    logger.info("Using device: {}", device)
+def select_device(preference: str = "auto") -> torch.device:
+    """``auto``: CUDA if available, else Apple MPS, else CPU. Any other value is used as given."""
+    if preference != "auto":
+        device = torch.device(preference)
+    elif torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
+    log.info("Using device: %s", device)
     return device
 
 
@@ -87,16 +99,12 @@ def flatten_dict(nested: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
 
 
 def setup_logging() -> None:
-    """Prepare console and file logging at the start of each script.
+    """Prepare logging at the start of each script.
 
-    * Switch stdout/stderr to UTF-8: on Windows a redirected stream defaults to cp1252, and
-      MLflow prints emoji ("View run ... at ...") that would otherwise crash the run.
-    * Also write loguru output into the Hydra run directory (outputs/<date>/<time>/run.log).
+    Hydra already configures the standard ``logging`` module (console plus
+    outputs/<date>/<time>/<job>.log). This only switches stdout/stderr to UTF-8: on Windows a
+    redirected stream defaults to cp1252, and MLflow prints emoji that would otherwise crash.
     """
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    if HydraConfig.initialized():
-        log_file = Path(HydraConfig.get().runtime.output_dir) / "run.log"
-        logger.add(log_file, level="DEBUG")
-        logger.info("Logging to {}", log_file)

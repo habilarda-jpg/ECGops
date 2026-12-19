@@ -1,45 +1,24 @@
-"""Tests for ecgops.model.VGG1D."""
+"""ecgops.model: BaselineCNN output shape, size and config-driven construction."""
 
-import pytest
+from __future__ import annotations
+
 import torch
 
-from ecgops.model import VGG1D, build_model, count_parameters
+from ecgops.model import BaselineCNN, build_model
 
 
-def test_forward_returns_one_logit_per_beat():
-    model = VGG1D().eval()
-    logits = model(torch.rand(8, 1, 187))
-    assert logits.shape == (8,)
+def test_baseline_cnn_output_shape_and_params() -> None:
+    model = BaselineCNN().eval()
+    with torch.no_grad():
+        out = model(torch.randn(5, 12, 500))
+    assert out.shape == (5, 2)
+    assert model.features(torch.randn(2, 12, 500)).shape == (2, 992)
+    assert sum(p.numel() for p in model.parameters()) == 888_314  # model_card.json
 
 
-def test_per_block_conv_counts():
-    model = VGG1D(channels=[16, 32, 64], convs_per_block=[1, 2, 3])
-    n_convs = sum(isinstance(m, torch.nn.Conv1d) for m in model.modules())
-    assert n_convs == 6
-    assert model(torch.rand(2, 1, 187)).shape == (2,)
-
-
-def test_wider_model_has_more_parameters():
-    assert count_parameters(VGG1D(channels=[64, 128])) > count_parameters(VGG1D(channels=[8, 16]))
-
-
-@pytest.mark.parametrize(
-    "kwargs", [{"kernel_size": 4}, {"channels": [8, 16], "convs_per_block": [1, 1, 1]}]
-)
-def test_invalid_configs_raise(kwargs):
-    with pytest.raises(ValueError):
-        VGG1D(**kwargs)
-
-
-def test_build_model_from_config_mapping():
-    model_cfg = {
-        "in_channels": 1,
-        "channels": [8, 16],
-        "convs_per_block": 1,
-        "kernel_size": 3,
-        "hidden_dim": 16,
-        "dropout": 0.0,
-    }
-    model = build_model(model_cfg)
-    assert isinstance(model, VGG1D)
-    assert model.eval()(torch.rand(3, 1, 187)).shape == (3,)
+def test_build_model_from_config(compose_cfg) -> None:
+    model = build_model(compose_cfg(["model.p_drop=0.1"]).model)
+    assert model.drop.p == 0.1
+    assert model.fc.out_features == 2
+    # same parameter names as the package weights (strict loading depends on it)
+    assert set(model.state_dict()) == set(BaselineCNN().state_dict())

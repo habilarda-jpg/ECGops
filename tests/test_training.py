@@ -1,46 +1,38 @@
-"""Tests for ecgops.train: a tiny end-to-end run on synthetic data with tracking disabled."""
+"""ecgops.train: one-epoch runs on synthetic .med files and the package-protection guard."""
 
-import math
+from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 import torch
+from omegaconf import DictConfig
 
-from ecgops import evaluate, train
-from ecgops.utils import abs_path
-
-
-def test_positive_class_weight_is_negatives_over_positives():
-    weight = train.positive_class_weight(torch.tensor([1.0, 1.0, 1.0, 0.0]))
-    assert weight.shape == (1,)
-    assert weight.item() == pytest.approx(1 / 3)
+from ecgops.model import BaselineCNN
+from ecgops.train import check_out_dir, train
 
 
-def test_model_pip_requirements_are_pinned_without_local_labels():
-    requirements = train.model_pip_requirements()
-    assert [r.split("==")[0] for r in requirements] == list(train.MODEL_REQUIREMENTS)
-    assert all("==" in r and "+" not in r for r in requirements)
+@pytest.mark.parametrize("stop", ["auc", "loss"])
+def test_train_one_epoch(synthetic_cfg: DictConfig, stop: str) -> None:
+    synthetic_cfg.training.stop = stop
+    result = train(synthetic_cfg)
+    assert result["epochs"] == 1
+    assert result["data"]["train"]["n"] == 10  # 15 train.csv rows minus 5 held-out ECGs
+    assert {"test_int_W4", "test_int_W8"} <= set(result)
+    state = torch.load(result["weights"], weights_only=True)
+    BaselineCNN().load_state_dict(state, strict=True)
+    assert Path(result["weights"]).with_suffix(".json").exists()
 
 
-def test_one_epoch_run_writes_checkpoint_with_finite_loss(train_cfg):
-    best_val_loss = train.main(train_cfg)
-
-    assert math.isfinite(best_val_loss)
-    checkpoint_path = abs_path(train_cfg.model_out)
-    assert checkpoint_path.exists()
-    checkpoint = torch.load(checkpoint_path, map_location="cpu")
-    assert checkpoint["best_epoch"] == 1
-    assert checkpoint["mlflow_run_id"] is None  # MLflow was disabled
-    assert math.isfinite(checkpoint["best_val_loss"])
-    assert checkpoint["model_cfg"]["channels"] == [8, 16]
+def test_train_limit_and_bad_stop(synthetic_cfg: DictConfig) -> None:
+    synthetic_cfg.training.limit = 3
+    assert train(synthetic_cfg)["data"]["train"]["n"] == 3
+    synthetic_cfg.training.stop = "f1"
+    with pytest.raises(ValueError, match="stop"):
+        train(synthetic_cfg)
 
 
-def test_checkpoint_can_be_evaluated(train_cfg, tmp_path):
-    train.main(train_cfg)
-    train_cfg.evaluation.reports_dir = (tmp_path / "reports").as_posix()
-
-    metrics = evaluate.main(train_cfg)
-
-    assert set(metrics) == {"accuracy", "precision", "recall", "f1", "roc_auc"}
-    assert all(0.0 <= value <= 1.0 for value in metrics.values())
-    assert (tmp_path / "reports" / "metrics.json").exists()
-    assert (tmp_path / "reports" / "figures" / "confusion_matrix.png").exists()
+def test_train_refuses_package_dir(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="inside"):
+        check_out_dir(tmp_path / "pkg" / "models", tmp_path / "pkg")
+    check_out_dir(tmp_path / "models" / "omi", tmp_path / "pkg")  # fine
