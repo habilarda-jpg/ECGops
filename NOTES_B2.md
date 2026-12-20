@@ -1,6 +1,8 @@
-# NOTES_B2: Docker (M3), MLflow (M4), finish (session of 2026-12-20, interrupted at 01:05)
+# NOTES_B2: Docker (M3), MLflow (M4), finish
 
-Branch `feature/chongqing-omi`. Nothing committed and nothing pushed (`dvc push` not run).
+Branch `feature/chongqing-omi`. Session 1 (2026-12-20, until 01:05) wrote the code and was
+committed as e5cb13d / fd81af6 / 2f51de9. Session 2 (2026-12-20, 12:00-16:00) ran every
+check below and made 2 small fixes (not committed yet). Nothing pushed, `dvc push` not run.
 
 ## Done (code, all files consistent)
 
@@ -48,58 +50,58 @@ Branch `feature/chongqing-omi`. Nothing committed and nothing pushed (`dvc push`
 - `README.md`: the Docker section and a new "MLflow: runs and the registered model" section.
 - `.gitattributes`: already had `* text=auto eol=lf`, so it is unchanged.
 
-## Check results so far
+
+### Session 2 changes (uncommitted)
+
+- `dockerfiles/train.dockerfile`: sympy/mpmath are no longer skipped. The first smoke run
+  failed with `ModuleNotFoundError: sympy` (`torch.optim.Adam` -> `torch._dynamo` ->
+  `symbolic_shapes`). The builder check now also creates an `Adam` optimizer, so a missing
+  dependency fails at build time. evaluate.dockerfile still skips them (no optimizer).
+- `src/ecgops/registry.py`:
+  - `stage_package` copies with `read_bytes`/`write_bytes` instead of `shutil.copyfile`.
+    In the container, `log_model` failed with `[Errno 12] Cannot allocate memory` when it
+    copied `fullA-s2.pt` from the Docker Desktop bind mount (sendfile under VM memory
+    pressure). Checked locally: the staged files are byte-identical.
+  - `from mlflow.pyfunc import PythonModel`, with the `# type: ignore[misc]` dropped, fixes
+    mypy (`mlflow.pyfunc.PythonModel` not defined, plus an unused ignore).
+  - The `ecgops-evaluate:latest` image predates both fixes. Rebuild it before the next
+    containerised MLflow run.
+- `reports/omi_verification.json`: rewritten by the Docker evaluate run (LF, final newline).
+  Only `test_csv_max_abs_dp` changed (5.639e-07 -> 5.565e-07, batch size 32 vs 64).
+
+## Check results (session 2)
 
 | Check | Result |
 |---|---|
-| Local pyfunc log -> register -> load `models:/ecg-omi-ensemble/latest` (throwaway sqlite store) -> TEST_INT | AUC 0.87999774, n=461: PASS |
-| research-summary parsing | 307 metrics, all names valid |
-| ruff check / format (src) | PASS |
-| ruff check / ruff format --check (whole repo) | PASS |
-| evaluate image build | PASS: **341 MB** (was 1.66 GB). The builder-stage import check passed (`torch 2.15.0+cpu`, `mlflow 3.17.0`). |
-| evaluate run in the container | NOT FINISHED. Started at 00:59 with `--memory=1g`, batch size 32 and the 3 mounts, then killed at 01:03 because of the shutdown deadline. No result yet and no output captured; reports/ is unchanged. Re-run it first next time. It was not an OOM: the run was killed by the time cap. |
-| train image build + smoke run | NOT RUN (no new build after 00:50) |
-| MLflow stack work | NOT RUN. The compose stack was already running at session start; it was stopped (`docker compose stop mlflow minio postgres`) before the build and left stopped. |
-| mypy / pytest / pre-commit | NOT RUN (Docker was not idle) |
+| Prune (dangling images + build cache) | 12.67 GB reclaimed at the start, then 9.15 GB more after the train builds |
+| evaluate in the container (`--memory=1g`, batch 32, MLflow off) | PASS: TEST_INT AUC 0.8800 (n=461), W4 253 / 0 diff, W8 569 / 0 diff, max abs dp 5.4e-07 / 5.6e-07, ALL CHECKS PASS. 12m45s, peak about 460 MiB |
+| train image build | PASS after the sympy fix (the first build was fine; the smoke run failed on sympy) |
+| train smoke run (`--memory=1g`, epochs=1, limit=64, MLflow off) | PASS: 1 epoch, val AUC 0.7227, wrote `models/omi/omi-full-s42.pt` + `.json` (gitignored, smoke output, can be deleted) |
+| Image sizes (content / on disk) | evaluate 341 MB / 1.55 GB; train 346 MB / 1.58 GB (`docker image ls --tree`) |
+| MLflow stack | `docker compose up -d postgres minio minio-init mlflow`, healthy after about 15 min (slow start under memory pressure) |
+| evaluate with MLflow | Run `evaluate` `1211989da2814a0c96151e54b6ec49f4`, experiment `ecgops-omi` (id 3): 35 metrics, 55 params, artifacts config.yaml / platform / verification, test_int_auc 0.87999774, all_checks_ok 1. It ran in the evaluate container on `ecgops_default` (tracking_uri http://mlflow:5000): host-side `uv run evaluate` was starved (14 CPU-s in 12 min, 84 MB free RAM) and was stopped |
+| model logging / registry | In the container, `log_model` hit ENOMEM (see above). It was re-attached to the same run with a one-off script (staged copy + `log_ensemble_model` inside `start_run(run_id=...)`). Result: logged model `m-1dfd7b6fdd9943599845f8de5ebc315b`, registered **`ecg-omi-ensemble` version 1**, READY |
+| research-summary | Run `research-summary` `cc89cd1ae2154e7cad81b391d97262a0`: 307 metrics, 50 params, artifacts reference/ + config.yaml |
+| registry-check | `models:/ecg-omi-ensemble/latest` (run 1211989d...): TEST_INT n=461 AUC 0.8800 (expected 0.8800), PASS. The default batch size 64 was used |
+| Stack stopped | `docker compose stop mlflow minio postgres` |
+| ruff check . / ruff format --check . | PASS / PASS (23 files) |
+| uv lock --check | PASS |
+| mypy src | PASS after the registry import fix (10 files) |
+| pytest | 38 passed, 1 warning (the known MLflow `predict` type-hint warning), 8m03s |
+| pre-commit run --all-files | PASS. end-of-file-fixer no longer touches `reports/omi_verification.json` |
 
-Known nit: when the pyfunc wrapper is imported, MLflow prints a UserWarning about the
-`predict` type hint (`model_input: Any`). It is harmless because the signature is given
-explicitly. It could be silenced by annotating `model_input: list[Any]` or by dropping
-the hint, but mypy needs some annotation (`disallow_incomplete_defs`).
+Known nit, still open: the MLflow UserWarning about the `predict` type hint (`model_input: Any`).
 
-## Left to do, in this order
+## Left to do
 
-Respect the RAM rules: one heavy thing at a time, `--memory=1g`, batch size 32 or less.
-
-1. `docker system df`. The evaluate image `ecgops-evaluate:latest` (341 MB) is built and
-   current; prune the dangling images and build cache with `docker image prune -f` and
-   `docker builder prune -f`. Rebuild only if src/ changes.
-2. Run evaluate in the container (the command is in the README "Docker" section, with
-   `inference.batch_size=32 tracking.mlflow.enabled=false`). It must show AUC 0.8800,
-   W4 253 / W8 569, 0 differences and ALL CHECKS PASS. Then prune again.
-3. Build the train image, then run
-   `training.epochs=1 training.limit=64 tracking.mlflow.enabled=false` with `--memory=1g`
-   and the models/ mount. Record the size. Prune. If the train image fails because sympy
-   is missing (torch.optim -> dynamo), remove `sympy`/`mpmath` from SKIP_PACKAGES in
-   train.dockerfile only.
-4. `uv sync` (installs the new `registry-check` / `research-summary` scripts), then
-   `docker compose up -d postgres minio minio-init mlflow` (no prometheus/grafana).
-5. `uv run evaluate inference.batch_size=32`. This logs the `evaluate` run and registers
-   `ecg-omi-ensemble`. Check it in the UI at http://localhost:5000.
-6. `uv run research-summary`, which logs the run `research-summary`.
-7. `uv run registry-check`. It must print AUC 0.8800 PASS. It sets
-   `MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false`.
-8. `docker compose stop mlflow minio postgres`.
-9. Run `uv run evaluate tracking.mlflow.enabled=false` once more (or let the Docker run
-   write it) so that `reports/omi_verification.json` is rewritten with LF and a final
-   newline. Check that `uv run pre-commit run end-of-file-fixer --all-files` no longer
-   changes it.
-10. With Docker idle: `uv run ruff check .`, `uv run ruff format --check .`,
-    `uv run mypy src`, `uv run pytest`, `uv run pre-commit run --all-files`,
-    `uv lock --check`.
-11. Update the branch protection required checks: `docker build (train)` and
-    `docker build (evaluate)`.
-12. Out of scope but noticed: the README is still largely PTBDB-era (Quick start,
-    "Run the local website", Layout, Training sections). Rewrite it for OMI.
-
-Note: the killed container `ecgops-eval-check` was in the "Dead" state with removal in progress at 01:03. If `docker ps -a` still lists it, run `docker rm -f ecgops-eval-check` (or restart Docker Desktop).
+1. Commit the session 2 changes (train.dockerfile, registry.py, reports/omi_verification.json,
+   NOTES_B2.md).
+2. Rebuild `ecgops-evaluate:latest` (it lacks the registry.py fix), ideally with Docker
+   otherwise idle. CI builds both images on push.
+3. Update the branch protection required checks to `docker build (train)` and
+   `docker build (evaluate)` (GitHub settings, not done from here).
+4. Optional: delete the smoke output `models/omi/omi-full-s42.{pt,json}`.
+5. Out of scope but noticed: the README is still largely PTBDB-era (Quick start, "Run the
+   local website", Layout, Training sections). Rewrite it for OMI.
+6. Machine note: with the MLflow stack up, host-side torch runs starve (Docker VM 1.6 GB +
+   Windows on 3.4 GB). Run heavy MLflow steps in the container on `ecgops_default`.

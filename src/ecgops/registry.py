@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -24,6 +23,7 @@ import hydra
 import mlflow
 import numpy as np
 from mlflow.models import infer_signature
+from mlflow.pyfunc import PythonModel
 from omegaconf import DictConfig
 
 import ecgops
@@ -42,7 +42,7 @@ log = logging.getLogger(__name__)
 MODEL_CONFIG_KEYS = ("in_len", "n_classes", "p_drop")
 
 
-class OMIEnsembleModel(mlflow.pyfunc.PythonModel):  # type: ignore[misc]
+class OMIEnsembleModel(PythonModel):
     """pyfunc wrapper: loads the member state_dicts in ``load_context``, averages P(OMI)."""
 
     def load_context(self, context: Any) -> None:
@@ -68,7 +68,9 @@ def stage_package(package_dir: str | Path, dest: Path) -> Path:
     (dest / "models").mkdir(parents=True)
     card = load_model_card(package_dir)
     for name in ["model_card.json", *card["members"]]:
-        shutil.copyfile(src / name, dest / "models" / name)
+        # Plain read/write (a few MB each), not shutil.copyfile: its sendfile() fails with
+        # ENOMEM on Docker Desktop bind mounts when the VM is short of memory.
+        (dest / "models" / name).write_bytes((src / name).read_bytes())
     return dest
 
 

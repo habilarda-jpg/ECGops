@@ -50,7 +50,7 @@
   },
   "comparison": {
     "test_int_max_abs_dp": 5.44486999515259e-07,
-    "test_csv_max_abs_dp": 5.639486312797315e-07,
+    "test_csv_max_abs_dp": 5.564980506828077e-07,
     "W4": {
       "called": 253,
       "reference_called": 253,
@@ -87,7 +87,7 @@
       "ok": true
     },
     "test_csv_max_abs_dp": {
-      "value": 5.639486312797315e-07,
+      "value": 5.564980506828077e-07,
       "target": "< 0.0001",
       "ok": true
     },

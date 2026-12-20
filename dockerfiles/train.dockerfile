@@ -20,9 +20,9 @@ ENV UV_COMPILE_BYTECODE=0 \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 
-# Same list as evaluate.dockerfile (see the comments there); torch is the CPU-only wheel.
-ARG SKIP_PACKAGES="--no-install-package sympy --no-install-package mpmath \
-    --no-install-package networkx --no-install-package pyarrow \
+# Same list as evaluate.dockerfile (see the comments there), except sympy/mpmath: the
+# torch.optim optimizers import torch._dynamo, which needs sympy. torch is the CPU-only wheel.
+ARG SKIP_PACKAGES="--no-install-package networkx --no-install-package pyarrow \
     --no-install-package matplotlib --no-install-package pillow \
     --no-install-package fonttools --no-install-package kiwisolver \
     --no-install-package contourpy --no-install-package cycler \
@@ -43,7 +43,8 @@ RUN cd .venv/lib/python3.12/site-packages \
     && rm -rf torch/include torch/share/cmake \
     && find . -depth -type d \( -name tests -o -name __pycache__ \) -exec rm -rf {} + \
     && cd /app && PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -c \
-    "import torch, mlflow, ecgops.train; print('torch', torch.__version__)"
+    "import torch, mlflow, ecgops.train; torch.optim.Adam([torch.nn.Parameter(torch.zeros(1))]); \
+print('torch', torch.__version__)"
 
 # ---- runtime: a fresh slim image with only the trimmed venv and the configs ----
 FROM python:3.12-slim
