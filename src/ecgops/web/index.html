@@ -90,19 +90,23 @@
 
         <div id="progress-area" class="progress-area" hidden>
           <div class="progress-label">
-            <span id="progress-text" aria-live="polite">Reading file…</span>
+            <span id="progress-text">Reading file…</span>
             <span id="progress-percent" class="progress-percent" aria-hidden="true">0%</span>
           </div>
           <div class="progress" role="progressbar" aria-labelledby="progress-text"
                aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
             <div class="progress-fill" id="progress-fill"></div>
           </div>
+          <ol class="progress-steps" id="progress-steps" aria-hidden="true">
+            <li data-step="1">Read</li><li data-step="2">Upload</li><li data-step="3">Analyse</li>
+          </ol>
+          <p class="visually-hidden" id="progress-status" role="status"></p>
         </div>
         <p id="error" class="alert" role="alert" hidden></p>
       </section>
 
       <!-- Assessment -->
-      <section class="card" aria-labelledby="result-title">
+      <section class="card" id="result-card" aria-labelledby="result-title" aria-busy="false">
         <div class="card-head">
           <div>
             <p class="step">Step 2</p>
@@ -111,8 +115,9 @@
           </div>
         </div>
 
-        <fieldset class="segmented mode-toggle" id="mode-toggle">
+        <fieldset class="mode-field">
           <legend class="mode-legend">Decision mode</legend>
+          <div class="segmented mode-toggle" id="mode-toggle">
           <label class="checked">
             <input type="radio" name="mode" value="W4" checked>
             <span>Standard <span class="mode-w">(W4)</span></span>
@@ -121,12 +126,14 @@
             <input type="radio" name="mode" value="W8">
             <span>High sensitivity <span class="mode-w">(W8)</span></span>
           </label>
+          </div>
         </fieldset>
         <p class="hint mode-hint" id="mode-hint">Flags OMI when P(OMI) &ge; 20.0%.</p>
 
         <div id="result-empty" class="empty">
           <svg viewBox="0 0 48 24" aria-hidden="true" focusable="false"><path d="M2 13h10l3-7 5 14 4-11 2 4h20"></path></svg>
-          <p>No ECG analysed yet.</p>
+          <p class="empty-title">No ECG analysed yet</p>
+          <p class="hint">Drop a <code>.med</code> file or pick one of the examples in Step 1.</p>
         </div>
 
         <div id="result-body" hidden>
@@ -178,6 +185,16 @@
       <div class="ecg-wrap">
         <canvas id="ecg-canvas" role="img" aria-label="12-lead median beat. No ECG loaded."></canvas>
       </div>
+      <details class="lead-table" id="lead-table" hidden>
+        <summary>Lead values as a table</summary>
+        <div class="table-wrap">
+          <table>
+            <caption class="visually-hidden">Minimum, maximum and peak-to-peak amplitude of each lead, in millivolts</caption>
+            <thead><tr><th scope="col">Lead</th><th scope="col">Min (mV)</th><th scope="col">Max (mV)</th><th scope="col">Peak to peak (mV)</th></tr></thead>
+            <tbody id="lead-table-body"></tbody>
+          </table>
+        </div>
+      </details>
     </section>
   </main>
 

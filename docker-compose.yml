@@ -136,6 +136,14 @@ services:
     volumes:
       - ./artifacts/omi_package:/app/artifacts/omi_package:ro
       - ./logs:/app/logs
+    # Loading torch and the 3 weights can take 2-3 minutes on a small laptop: give it 180 s
+    # before failed checks count (same check as in api.dockerfile, so no rebuild is needed).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 180s
 
 volumes:
   postgres-data:

@@ -13,6 +13,13 @@ const LEADS = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V
 const LAYOUT_WIDE = [["I", "aVR", "V1", "V4"], ["II", "aVL", "V2", "V5"], ["III", "aVF", "V3", "V6"]];
 const LAYOUT_NARROW = [["I", "V1"], ["II", "V2"], ["III", "V3"], ["aVR", "V4"], ["aVL", "V5"], ["aVF", "V6"]];
 const MODE_NAMES = { W4: "Standard", W8: "High sensitivity" };
+const NARROW_PX = 600; // same breakpoint as the CSS phone layout
+// Progress stages: [label, step number]. The step list under the bar mirrors these.
+const STAGES = {
+  read: ["Reading file", 1],
+  upload: ["Uploading", 2],
+  analyse: ["Analysing the 12 leads", 3],
+};
 
 const state = {
   weights: { W4: 0.2, W8: 1 / 9 }, // replaced by /health
@@ -23,6 +30,7 @@ const state = {
   run: 0,           // bumped on every new analysis / clear; stale callbacks give up
   xhr: null,
   timer: null,
+  stage: null,      // current progress stage, announced once per change
 };
 
 const $ = (id) => document.getElementById(id);
@@ -88,6 +96,7 @@ function setModelStatus(text, kind) {
   const pill = $("model-status");
   pill.dataset.state = kind;
   pill.querySelector(".status-text").textContent = text;
+  pill.title = text; // full text when the pill is truncated
 }
 
 async function loadHealth() {
@@ -162,14 +171,36 @@ function markExample(button) {
 
 // ---------------------------------------------------------------- progress
 
-function showProgress(text, percent, done = false) {
+/**
+ * Show progress for a stage ("read", "upload", "analyse" or "done").
+ * The percentage updates often; the stage text and the screen-reader status change only
+ * when the stage changes, so assistive technology is not flooded with announcements.
+ */
+function showProgress(stage, percent) {
   const value = Math.max(0, Math.min(100, Math.round(percent)));
-  $("progress-area").hidden = false;
-  $("progress-area").classList.toggle("done", done);
-  $("progress-text").textContent = text;
+  const done = stage === "done";
+  const area = $("progress-area");
+  area.hidden = false;
+  area.classList.toggle("done", done);
   $("progress-percent").textContent = `${value}%`;
-  $("progress-fill").style.width = `${value}%`;
+  $("progress-fill").style.transform = `scaleX(${value / 100})`;
   $("progress-bar").setAttribute("aria-valuenow", String(value));
+  if (stage === state.stage) return;
+  state.stage = stage;
+  const step = done ? 4 : STAGES[stage][1];
+  const text = done ? "Done" : `${STAGES[stage][0]}… (step ${step} of 3)`;
+  $("progress-text").textContent = text;
+  $("progress-bar").setAttribute("aria-valuetext", text);
+  $("progress-status").textContent = done ? "Analysis complete." : text;
+  for (const li of $("progress-steps").children) {
+    const n = Number(li.dataset.step);
+    li.dataset.state = n < step ? "done" : n === step ? "active" : "";
+  }
+}
+
+function hideProgress() {
+  $("progress-area").hidden = true;
+  state.stage = null;
 }
 
 function stopTimer() {
@@ -184,7 +215,7 @@ function creep(from, to, run) {
   state.timer = setInterval(() => {
     if (run !== state.run) return stopTimer();
     value += (to - value) * 0.12;
-    showProgress("Analysing the 12 leads…", value);
+    showProgress("analyse", value);
   }, 80);
 }
 
@@ -195,6 +226,7 @@ function showError(message) {
 
 function setBusy(busy) {
   state.busy = busy;
+  $("result-card").setAttribute("aria-busy", busy ? "true" : "false");
   $("dropzone").setAttribute("aria-disabled", busy ? "true" : "false");
   for (const b of document.querySelectorAll(".example")) b.disabled = busy;
   $("clear").disabled = busy || (!state.result && !state.signal);
@@ -226,7 +258,7 @@ function upload(blob, name, run) {
     xhr.responseType = "json";
     xhr.upload.onprogress = (event) => {
       if (run !== state.run || !event.lengthComputable) return;
-      showProgress("Uploading…", 10 + 40 * (event.loaded / event.total));
+      showProgress("upload", 10 + 40 * (event.loaded / event.total));
     };
     xhr.upload.onload = () => { if (run === state.run) creep(50, 95, run); };
     xhr.onload = () => {
@@ -244,24 +276,27 @@ async function analyse(blob, name) {
   const run = ++state.run;
   showError("");
   setBusy(true);
-  showProgress("Reading file…", 2);
+  state.stage = null;
+  showProgress("read", 2);
   try {
     const buffer = await blob.arrayBuffer();
     if (run !== state.run) return;
-    showProgress("Reading file…", 10);
+    showProgress("read", 10);
     const result = await upload(blob, name, run);
     if (run !== state.run) return;
     stopTimer();
-    showProgress("Done", 100, true);
+    showProgress("done", 100);
     state.result = result;
     state.signal = parseMed(buffer);
     renderResult();
     drawEcg();
+    renderLeadTable();
   } catch (err) {
     if (run !== state.run || err.name === "AbortError") return;
     stopTimer();
-    $("progress-area").hidden = true;
-    showError(err.message);
+    hideProgress();
+    // Cause first (from the API), then a way forward.
+    showError(`${err.message}\nTry another .med file, or one of the examples above.`);
   } finally {
     if (run === state.run) setBusy(false);
   }
@@ -273,11 +308,12 @@ function clearAll() {
   stopTimer();
   state.result = null;
   state.signal = null;
-  $("progress-area").hidden = true;
+  hideProgress();
   showError("");
   markExample(null);
   renderResult();
   drawEcg();
+  renderLeadTable();
   setBusy(false);
 }
 
@@ -314,7 +350,7 @@ function renderResult() {
     : "Continue standard evaluation.";
 
   $("prob-value").textContent = pct(r.p_omi);
-  $("scale-fill").style.width = pct(r.p_omi, 2);
+  $("scale-fill").style.transform = `scaleX(${Math.max(0, Math.min(1, r.p_omi))})`;
   $("scale-mark").style.left = pct(decision.threshold, 2);
   $("scale-mark-label").textContent = `${decision.weight} ${pct(decision.threshold)}`;
 
@@ -354,7 +390,7 @@ function drawEcg() {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  const layout = width < 640 ? LAYOUT_NARROW : LAYOUT_WIDE;
+  const layout = width < NARROW_PX ? LAYOUT_NARROW : LAYOUT_WIDE;
   const rows = layout.length;
   const cols = layout[0].length;
   const pad = 10;
@@ -445,6 +481,32 @@ function drawEcg() {
   $("ecg-sub").textContent = `Grid: 0.5 mV and 50 samples per major square; all leads on one scale (±${range} mV).`;
 }
 
+/** Fill the table alternative to the canvas: min, max and peak-to-peak per lead, in mV. */
+function renderLeadTable() {
+  const details = $("lead-table");
+  const body = $("lead-table-body");
+  body.textContent = "";
+  details.hidden = !state.signal;
+  if (!state.signal) {
+    details.open = false;
+    return;
+  }
+  const fmt = (v) => v.toFixed(2);
+  LEADS.forEach((name, i) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const v of state.signal[i]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const row = document.createElement("tr");
+    for (const [tag, text] of [["th", name], ["td", fmt(lo)], ["td", fmt(hi)], ["td", fmt(hi - lo)]]) {
+      const cell = document.createElement(tag);
+      if (tag === "th") cell.scope = "row";
+      cell.textContent = text;
+      row.appendChild(cell);
+    }
+    body.appendChild(row);
+  });
+}
+
 // ---------------------------------------------------------------- drop zone
 
 function setupDropzone() {
@@ -478,6 +540,10 @@ new ResizeObserver(() => {
 }).observe($("ecg-canvas"));
 
 if (reducedMotion.matches) document.documentElement.classList.add("reduced-motion");
+// Keep the anchor offset for the sticky header in step with its real height.
+new ResizeObserver(([entry]) => {
+  document.documentElement.style.setProperty("--header-h", `${Math.round(entry.contentRect.height)}px`);
+}).observe(document.querySelector(".topbar"));
 setupTheme();
 setupMode();
 setupDropzone();
