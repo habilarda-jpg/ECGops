@@ -26,6 +26,12 @@ evaluation:
   max_decision_diffs: {W4: 0, W8: 1}  # one test.csv ECG lies within 1e-4 of the W8 threshold
   prob_decimals: 6                   # rounding of the written test.csv probabilities
 
+api:                                 # FastAPI service (src/ecgops/api.py, `uv run serve`)
+  default_weight: 4                  # W used for "decision" unless the request asks for another
+  max_batch_files: 32                # POST /predict/batch limit
+  prediction_log: logs/predictions.jsonl  # one JSON line per prediction (no raw signal)
+  samples_dir: samples               # the 3 example ECGs offered by the web page
+
 tracking:
   mlflow:
     enabled: true

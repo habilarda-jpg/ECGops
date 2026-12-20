@@ -121,6 +121,22 @@ services:
     ports:
       - "3000:3000"
 
+  # OMI API + web page (M7). Independent of the other services: start it alone with
+  # `docker compose up -d --build api` and open http://localhost:8000.
+  # The package weights are mounted read-only; predictions are logged to ./logs.
+  api:
+    build:
+      context: .
+      dockerfile: dockerfiles/api.dockerfile
+    image: ecgops-api:latest
+    restart: unless-stopped
+    mem_limit: 1g
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./artifacts/omi_package:/app/artifacts/omi_package:ro
+      - ./logs:/app/logs
+
 volumes:
   postgres-data:
   minio-data:

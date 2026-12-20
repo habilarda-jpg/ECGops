@@ -14,3 +14,4 @@
 *.pth binary
 *.npz binary
 *.prof binary
+*.med binary

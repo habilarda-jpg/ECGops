@@ -1,4 +1,5 @@
-# Keep the build context small: only pyproject.toml, uv.lock, README.md and src/ are needed.
+# Keep the build context small: only pyproject.toml, uv.lock, README.md, src/, configs/ and
+# samples/ (API image) are needed.
 .git
 .github
 .venv
@@ -37,3 +38,8 @@ htmlcov
 .idea
 .DS_Store
 Thumbs.db
+
+# API: prediction logs, the DVC-tracked package (mounted at run time) and its zip
+logs
+artifacts
+ECGops_omi_package.zip

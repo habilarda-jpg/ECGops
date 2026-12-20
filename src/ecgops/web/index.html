@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ECGops · OMI decision support</title>
+  <!-- Apply the saved theme before the first paint (no flash of the wrong theme).
+       "system" (or nothing saved, or storage blocked) leaves it to prefers-color-scheme. -->
+  <script>
+    (function () {
+      var theme = "system";
+      try { theme = localStorage.getItem("ecgops-theme") || "system"; } catch (e) {}
+      if (theme === "light" || theme === "dark") {
+        document.documentElement.setAttribute("data-theme", theme);
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner wrap">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect width="32" height="32" rx="8"></rect>
+          <path d="M4 17h6l2.5-6 4 12 3-9 1.5 3H28"></path>
+        </svg>
+        <div>
+          <h1 class="brand-name">ECGops</h1>
+          <p class="brand-sub">OMI decision support &middot; 12-lead median beat</p>
+        </div>
+      </div>
+      <div class="topbar-tools">
+        <span class="status-pill" id="model-status" data-state="pending">
+          <span class="dot" aria-hidden="true"></span><span class="status-text">Checking model…</span>
+        </span>
+        <fieldset class="segmented theme-toggle" id="theme-toggle">
+          <legend class="visually-hidden">Colour theme</legend>
+          <label title="Light theme">
+            <input type="radio" name="theme" value="light">
+            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="3.5"></circle><path d="M10 1.5v2.5M10 16v2.5M1.5 10H4M16 10h2.5M4 4l1.8 1.8M14.2 14.2 16 16M4 16l1.8-1.8M14.2 5.8 16 4"></path></svg>
+            <span class="toggle-text">Light</span>
+          </label>
+          <label title="Dark theme">
+            <input type="radio" name="theme" value="dark">
+            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M16.5 12.5A7 7 0 0 1 7.5 3.5a7 7 0 1 0 9 9z"></path></svg>
+            <span class="toggle-text">Dark</span>
+          </label>
+          <label title="Follow the system setting">
+            <input type="radio" name="theme" value="system">
+            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"></rect><path d="M7 17h6M10 13.5V17"></path></svg>
+            <span class="toggle-text">System</span>
+          </label>
+        </fieldset>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <div class="grid">
+      <!-- Input -->
+      <section class="card" aria-labelledby="input-title">
+        <div class="card-head">
+          <div>
+            <p class="step">Step 1</p>
+            <h2 id="input-title">Load an ECG</h2>
+            <p class="card-sub">One 12-lead median beat in <code>.med</code> format.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="clear" disabled>Clear</button>
+        </div>
+
+        <div id="dropzone" class="dropzone" tabindex="0" role="button"
+             aria-describedby="dropzone-hint"
+             aria-label="Drop a .med file here, or press Enter to choose one">
+          <svg class="dropzone-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"></path><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"></path></svg>
+          <p class="dropzone-title"><strong>Drop a .med file here</strong> or <span class="link">choose a file</span></p>
+          <p class="dropzone-hint" id="dropzone-hint">12,000 bytes: 500 samples &times; 12 leads, int16 microvolts.</p>
+          <input type="file" id="file-input" accept=".med" hidden>
+        </div>
+
+        <div class="examples">
+          <h3 id="examples-title">Or try an example from the test set</h3>
+          <div class="example-list" id="example-list" role="group" aria-labelledby="examples-title">
+            <p class="hint">Loading examples…</p>
+          </div>
+        </div>
+
+        <div id="progress-area" class="progress-area" hidden>
+          <div class="progress-label">
+            <span id="progress-text" aria-live="polite">Reading file…</span>
+            <span id="progress-percent" class="progress-percent" aria-hidden="true">0%</span>
+          </div>
+          <div class="progress" role="progressbar" aria-labelledby="progress-text"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+        </div>
+        <p id="error" class="alert" role="alert" hidden></p>
+      </section>
+
+      <!-- Assessment -->
+      <section class="card" aria-labelledby="result-title">
+        <div class="card-head">
+          <div>
+            <p class="step">Step 2</p>
+            <h2 id="result-title">Assessment</h2>
+            <p class="card-sub" id="result-sub">Load an ECG to see the assessment.</p>
+          </div>
+        </div>
+
+        <fieldset class="segmented mode-toggle" id="mode-toggle">
+          <legend class="mode-legend">Decision mode</legend>
+          <label class="checked">
+            <input type="radio" name="mode" value="W4" checked>
+            <span>Standard <span class="mode-w">(W4)</span></span>
+          </label>
+          <label>
+            <input type="radio" name="mode" value="W8">
+            <span>High sensitivity <span class="mode-w">(W8)</span></span>
+          </label>
+        </fieldset>
+        <p class="hint mode-hint" id="mode-hint">Flags OMI when P(OMI) &ge; 20.0%.</p>
+
+        <div id="result-empty" class="empty">
+          <svg viewBox="0 0 48 24" aria-hidden="true" focusable="false"><path d="M2 13h10l3-7 5 14 4-11 2 4h20"></path></svg>
+          <p>No ECG analysed yet.</p>
+        </div>
+
+        <div id="result-body" hidden>
+          <div class="decision" id="decision" data-omi="false" aria-live="polite">
+            <svg class="decision-icon icon-omi" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 2 20h20z"></path><path d="M12 10v4.5M12 17.2v.3"></path></svg>
+            <svg class="decision-icon icon-clear" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"></circle><path d="m8 12.3 2.6 2.6L16.2 9.4"></path></svg>
+            <div>
+              <p class="decision-title" id="decision-title"></p>
+              <p class="decision-text" id="decision-text"></p>
+            </div>
+          </div>
+
+          <div class="prob-block">
+            <div class="prob-head">
+              <span class="prob-label">Probability of OMI</span>
+              <span class="prob-value" id="prob-value">–</span>
+            </div>
+            <div class="scale" id="scale" aria-hidden="true">
+              <div class="scale-fill" id="scale-fill"></div>
+              <div class="scale-mark" id="scale-mark"><span id="scale-mark-label"></span></div>
+            </div>
+            <div class="scale-axis" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
+          </div>
+
+          <dl class="facts">
+            <div><dt>Threshold used</dt><dd id="fact-threshold">–</dd></div>
+            <div><dt>Other mode</dt><dd id="fact-other">–</dd></div>
+            <div><dt>File</dt><dd id="fact-file">–</dd></div>
+            <div><dt>Server time</dt><dd id="fact-latency">–</dd></div>
+          </dl>
+        </div>
+
+        <p class="support-note">
+          <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8"></circle><path d="M10 9v5M10 6.2v.3"></path></svg>
+          <span>This result supports, and does not replace, clinical judgment. Interpret it with the
+          full ECG, symptoms, troponin and the clinical picture.</span>
+        </p>
+      </section>
+    </div>
+
+    <!-- 12-lead plot -->
+    <section class="card ecg-card" aria-labelledby="ecg-title">
+      <div class="card-head">
+        <div>
+          <h2 id="ecg-title">12-lead median beat</h2>
+          <p class="card-sub" id="ecg-sub">Grid: 0.5 mV and 50 samples per major square; each lead on the same amplitude scale.</p>
+        </div>
+      </div>
+      <div class="ecg-wrap">
+        <canvas id="ecg-canvas" role="img" aria-label="12-lead median beat. No ECG loaded."></canvas>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    ECGops &middot; 3-member CNN ensemble on Chongqing ACS median beats &middot;
+    API docs at <a href="/docs">/docs</a> &middot; metrics at <a href="/metrics">/metrics</a>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

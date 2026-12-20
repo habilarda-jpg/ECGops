@@ -10,6 +10,7 @@ dependencies = [
     "numpy>=2.5.4",
     "pandas>=3.0.6",
     "scikit-learn>=1.9.1",
+    "scipy>=1.18.1",
     "torch>=2.14.1",
 ]
 
@@ -18,15 +19,26 @@ train = "ecgops.train:main"
 evaluate = "ecgops.evaluate:main"
 registry-check = "ecgops.registry:main"
 research-summary = "ecgops.research_summary:main"
+serve = "ecgops.api:serve"
 
 [dependency-groups]
 dev = [
     "dvc[s3]>=3.67.1",
+    "httpx2>=2.18.1",
     "mypy",
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
     "pytest-cov",
     "ruff>=0.17.0",
+]
+load = [
+    "locust>=2.48.0",
+]
+serving = [
+    "fastapi>=0.143.0",
+    "prometheus-client>=0.27.0",
+    "python-multipart>=0.0.37",
+    "uvicorn>=0.54.0",
 ]
 wandb = [
     "wandb>=0.31.0",
@@ -38,8 +50,9 @@ build-backend = "uv_build"
 
 [tool.uv]
 package = true
-# A plain `uv sync` installs the dev tools too; Docker images opt out with --no-default-groups.
-default-groups = ["dev"]
+# A plain `uv sync` installs the dev tools and the API (serving) too; Docker images opt out
+# with --no-default-groups (the API image adds --group serving). Locust: `uv sync --group load`.
+default-groups = ["dev", "serving"]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

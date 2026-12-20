@@ -1,0 +1,23 @@
+[
+  {
+    "file": "omi_stemi_14345.med",
+    "record": "14345.med",
+    "title": "OMI, STEMI type",
+    "description": "TEST_INT ECG of a patient with an occluded culprit artery (STEMI).",
+    "label": "OMI"
+  },
+  {
+    "file": "omi_nstemi_01147.med",
+    "record": "01147.med",
+    "title": "OMI, NSTEMI type",
+    "description": "TEST_INT ECG of an occlusion without ST elevation (NSTEMI); flagged only in high-sensitivity mode.",
+    "label": "OMI"
+  },
+  {
+    "file": "no_omi_07080.med",
+    "record": "07080.med",
+    "title": "No OMI",
+    "description": "TEST_INT ECG of a patient without acute MI.",
+    "label": "No OMI"
+  }
+]

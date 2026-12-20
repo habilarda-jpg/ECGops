@@ -104,3 +104,23 @@ def synthetic_cfg(tmp_path: Path, compose_cfg: Callable[..., DictConfig]) -> Dic
             "tracking.wandb.enabled=false",
         ]
     )
+
+
+class FakeEnsemble:
+    """Tiny stand-in for OMIEnsemble (no torch, no package): P(OMI) from the signal spread."""
+
+    member_names = ["fake-member"]
+
+    def predict_proba(self, x: np.ndarray) -> np.ndarray:
+        if x.ndim != 3 or x.shape[1] != 12:
+            raise ValueError(f"expected (N, 12, L), got {x.shape}")
+        spread = x.astype(np.float64).std(axis=(1, 2))
+        return 1.0 / (1.0 + np.exp(-(spread - 1.0)))
+
+
+@pytest.fixture
+def med_bytes(tmp_path: Path) -> bytes:
+    """One synthetic .med file (12,000 bytes), as an upload would send it."""
+    path = tmp_path / "synthetic.med"
+    random_med(path, seed=7)
+    return path.read_bytes()

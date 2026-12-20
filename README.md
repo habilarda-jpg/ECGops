@@ -55,42 +55,55 @@ The prediction code lives in `src/ecgops/inference.py` (`load_model`, `read_beat
 `predict`); the CLI, the API and the web page below all use those same functions, so they
 give identical answers.
 
-## Run the local website
+## API and web page (M7, M8)
 
 ```bash
-uv sync                      # serving (FastAPI, uvicorn) is a default group
-uv run serve                 # http://127.0.0.1:8000 (uv run serve --port 8080 to change)
+uv sync                      # fastapi, uvicorn, prometheus-client: the default `serving` group
+uv run serve                 # http://127.0.0.1:8000 (ECGOPS_API_PORT=8080 to change)
 ```
+
+Or in Docker, alone (no other service needed): `docker compose up -d --build api`.
+The weights are mounted read-only from `artifacts/omi_package` (`dvc pull` first).
 
 Open <http://127.0.0.1:8000>:
 
-- **Try a sample**: pick one of the 10 example beats; the page draws it and shows the
-  probability, the predicted label and the true label.
-- **Upload a CSV**: drag `samples/demo_beats_500.csv` (500 labeled test beats) onto the
-  drop zone. The bar shows the upload (`Step 1 of 2 · Uploading …`), then the analysis
-  (`Step 2 of 2 · Analysing 120 / 500 beats`) with a percentage. Then you get stat tiles
-  (beats, abnormal, normal, accuracy, changed vs default), a confusion matrix (labeled files),
-  a scrollable table (click a row or use ↑/↓ to draw that beat) and **Download CSV**.
-- **Decision threshold**: the slider re-labels everything in the browser (table, tiles,
-  confusion matrix, chart, sample); **Reset to default** goes back to the model's threshold.
-  The CSV download uses the current threshold.
-- **Clear results**: resets the results without reloading (also stops a running upload) and
-  tells the server to forget the job (`DELETE /jobs/{id}`). A new upload clears automatically.
-- **Light / Dark / System**: the toggle in the top bar; System follows the OS setting. The
-  choice is remembered in the browser.
+- **Load an ECG**: drop a `.med` median beat (12,000 bytes, 500 samples x 12 leads, int16
+  microvolts) or pick one of the 3 TEST_INT examples in `samples/` (STEMI-type OMI,
+  NSTEMI-type OMI, no OMI). A progress bar with a percentage follows the reading, upload and
+  analysis.
+- **Assessment**: P(OMI) as a percentage on a 0-100 % scale with the threshold marked, and
+  the decision: "Findings suggest acute coronary occlusion (OMI): consider urgent
+  angiography" or "No OMI pattern detected: continue standard evaluation". The result
+  supports the clinician's judgment; it does not replace it.
+- **Decision mode**: *Standard (W4)*, threshold 1/(1+4) = 20.0 %, or *High sensitivity (W8)*,
+  1/(1+8) = 11.1 %. The switch only changes which decision is shown (the API returns both).
+  The NSTEMI example (P 15.6 %) is the case where the two modes disagree.
+- **12-lead median beat**: leads I-V6 in the standard 3 x 4 layout on one amplitude scale.
+- **Light / Dark / System** theme toggle in the top bar (remembered in the browser).
 
-The API docs (Swagger) are at <http://127.0.0.1:8000/docs>. Endpoints: `GET /health`,
-`GET /samples`, `POST /predict` (JSON beats), `POST /jobs` (CSV upload, max 5 MB and
-10,000 beats), `GET /jobs/{id}` (progress and results), `GET /jobs/{id}/beats/{n}`,
-`GET /jobs/{id}/results.csv`, `DELETE /jobs/{id}`.
+Endpoints (Swagger at <http://127.0.0.1:8000/docs>):
 
-The model is loaded once at startup from `models/ecg_vgg1d.pt`. Set
-`ECGOPS_MODEL_SOURCE=mlflow` (and optionally `ECGOPS_MODEL_VERSION=8`) to use the MLflow
-registry instead; that needs `docker compose up -d mlflow`. Without a model the site
-still starts: `/health` says why, and predictions return 503.
+| Endpoint | |
+|---|---|
+| `GET /health` | status, ensemble members, weights and thresholds, input format |
+| `POST /predict` | multipart field `file` (one `.med`), optional `?weight=W8` -> P(OMI), the decision at every weight, the threshold used, latency in ms |
+| `POST /predict/batch` | multipart field `files` (up to `api.max_batch_files` = 32) |
+| `GET /samples`, `GET /samples/{file}` | the example ECGs |
+| `GET /metrics` | Prometheus: `ecgops_api_requests_total`, `ecgops_api_request_latency_seconds`, `ecgops_api_inference_latency_seconds`, `ecgops_api_predictions_total`, `ecgops_api_omi_decisions_total{weight}`, `ecgops_api_errors_total` |
 
-This runs **locally only** and is not deployed anywhere. Deployment comes in M7. It is
-an educational project, not a medical diagnostic tool.
+Wrong input gets a clear 4xx: not `.med` -> 415, empty -> 400, wrong size -> 422 (with the
+expected byte count), unknown weight -> 422, too many batch files -> 413.
+
+**Monitoring.** Every prediction is appended to `logs/predictions.jsonl` (gitignored): time,
+file name, P(OMI), the decisions, latency and per-lead input statistics (mean, std, min,
+max in mV), never the signal. `uv run python scripts/drift_report.py` compares those
+statistics and the P(OMI) distribution with TEST_INT (Kolmogorov-Smirnov per feature,
+Bonferroni) and writes `reports/drift_report.md`. Prometheus scrapes `api:8000` (job
+`ecg-api` in `infra/prometheus/prometheus.yml`).
+
+**Load test.** `uv sync --group load`, start only the API, then
+`uv run --group load locust -f locustfile.py --host http://localhost:8000 --headless -u 10 -r 2 -t 2m --csv reports/load_test/locust`.
+Results: `reports/load_test.md`.
 
 ## Layout
 
@@ -118,9 +131,9 @@ an educational project, not a medical diagnostic tool.
 │   ├── evaluate.py            # evaluation entrypoint (`uv run evaluate`)
 │   ├── inference.py           # reusable load_model / read_beats / predict
 │   ├── predict.py             # `uv run predict`: CSV of beats -> table, CSV, figure
-│   ├── api.py                 # FastAPI service + local web page (`uv run serve`)
+│   ├── api.py                 # FastAPI service + web page (`uv run serve`)
 │   ├── web/                   # index.html, app.js, style.css (no build step)
-│   ├── monitoring.py          # drift detection + Prometheus metrics (M8)
+│   ├── monitoring.py          # prediction log + Prometheus metrics (M8)
 │   ├── profiling.py           # torch.profiler snapshot of one epoch
 │   ├── tracking.py            # MLflow / W&B experiment tracker
 │   └── utils.py               # paths, seeding, git info, logging

@@ -45,12 +45,30 @@ class MedFormat:
 DEFAULT_FORMAT = MedFormat()
 
 
+def med_nbytes(fmt: MedFormat = DEFAULT_FORMAT) -> int:
+    """Size in bytes of one .med file (int16 per sample and lead)."""
+    return fmt.n_samples * fmt.n_leads * 2
+
+
 def load_median(path: str | Path, fmt: MedFormat = DEFAULT_FORMAT) -> np.ndarray:
     """Read one .med file as float32 mV, shape (n_leads, n_samples), clipped to +-clip_mv."""
-    raw = np.fromfile(path, dtype="<i2")
+    return median_from_array(np.fromfile(path, dtype="<i2"), fmt, source=str(path))
+
+
+def median_from_bytes(
+    data: bytes, fmt: MedFormat = DEFAULT_FORMAT, source: str = "<bytes>"
+) -> np.ndarray:
+    """Same as :func:`load_median` for the raw bytes of a .med file (e.g. an HTTP upload)."""
+    if len(data) % 2:
+        raise ValueError(f"{source}: odd byte count {len(data)}, not int16 data")
+    return median_from_array(np.frombuffer(data, dtype="<i2"), fmt, source=source)
+
+
+def median_from_array(raw: np.ndarray, fmt: MedFormat, source: str) -> np.ndarray:
+    """int16 microvolts (n_samples * n_leads, interleaved) -> float32 mV (n_leads, n_samples)."""
     expected = fmt.n_samples * fmt.n_leads
     if raw.size != expected:
-        raise ValueError(f"{path}: expected {expected} int16 values, got {raw.size}")
+        raise ValueError(f"{source}: expected {expected} int16 values, got {raw.size}")
     # Same operation order as code_reference/prep.py: cast to float32, then /1000, then clip.
     x = raw.reshape(fmt.n_samples, fmt.n_leads).T.astype(np.float32) / 1000
     return np.ascontiguousarray(np.clip(x, -fmt.clip_mv, fmt.clip_mv), dtype=np.float32)

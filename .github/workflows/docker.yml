@@ -1,7 +1,7 @@
-# Build the training and evaluation images (M3/M5): build only. Nothing is pushed to a
+# Build the training, evaluation and API images (M3/M5/M7): build only. Nothing is pushed to a
 # registry and nothing is run (CI has no DVC data; the images are run locally).
 #
-# The workflow always runs so the "docker build (train)" and "docker build (evaluate)" status
+# The workflow always runs so the "docker build (train|evaluate|api)" status
 # checks always report, but the builds only happen when files that end up in an image
 # changed (path filter in the `changes` job).
 # A trigger-level `paths:` filter would leave a required check pending forever on PRs
@@ -38,6 +38,7 @@ jobs:
             docker:
               - "src/**"
               - "configs/**"
+              - "samples/**"
               - "dockerfiles/**"
               - "pyproject.toml"
               - "uv.lock"
@@ -53,11 +54,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [train, evaluate]
+        image: [train, evaluate, api]
     steps:
       - name: Skip (no image inputs changed)
         if: needs.changes.outputs.docker != 'true'
-        run: echo "No changes under src/, configs/, dockerfiles/, pyproject.toml or uv.lock."
+        run: echo "No changes under src/, configs/, samples/, dockerfiles/, pyproject.toml or uv.lock."
 
       - uses: actions/checkout@v7
         if: needs.changes.outputs.docker == 'true'
