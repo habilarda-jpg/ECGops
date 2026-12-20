@@ -1,0 +1,89 @@
+# Build the training, evaluation and API images (M3/M5/M7): build only. Nothing is pushed to a
+# registry and nothing is run (CI has no DVC data; the images are run locally).
+#
+# The workflow always runs so the "docker build (train|evaluate|api)" status
+# checks always report, but the builds only happen when files that end up in an image
+# changed (path filter in the `changes` job).
+# A trigger-level `paths:` filter would leave a required check pending forever on PRs
+# that do not touch those files.
+name: docker
+
+on:
+  push:
+    branches: [main, development, "feature/**", "bugfix/**", "release/**"]
+  pull_request:
+    branches: [main, development]
+
+permissions:
+  contents: read
+  pull-requests: read # paths-filter reads the PR's changed files
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: image inputs changed?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            docker:
+              - "src/**"
+              - "configs/**"
+              - "samples/**"
+              - "dockerfiles/**"
+              - "pyproject.toml"
+              - "uv.lock"
+              - "README.md"
+              - ".dockerignore"
+              - ".github/workflows/docker.yml"
+
+  build:
+    name: docker build (${{ matrix.image }}) # stable names for the required status checks
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [train, evaluate, api]
+    steps:
+      - name: Skip (no image inputs changed)
+        if: needs.changes.outputs.docker != 'true'
+        run: echo "No changes under src/, configs/, samples/, dockerfiles/, pyproject.toml or uv.lock."
+
+      - uses: actions/checkout@v7
+        if: needs.changes.outputs.docker == 'true'
+
+      - name: Set up Docker Buildx
+        if: needs.changes.outputs.docker == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      # The dockerfile's builder stage imports the entry-point modules, so a missing
+      # dependency fails here. load: true only to report the image size below.
+      - name: Build ${{ matrix.image }} image
+        if: needs.changes.outputs.docker == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: dockerfiles/${{ matrix.image }}.dockerfile
+          tags: ecgops-${{ matrix.image }}:ci
+          push: false
+          load: true
+          build-args: |
+            GIT_COMMIT=${{ github.sha }}
+            GIT_BRANCH=${{ github.head_ref || github.ref_name }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+      - name: Image size
+        if: needs.changes.outputs.docker == 'true'
+        run: docker image ls "ecgops-${{ matrix.image }}"

@@ -1,0 +1,46 @@
+# Main Hydra config of the OMI model (Chongqing ACS median beats). Override anything from the CLI:
+#   uv run evaluate                                  # verify the ensemble, write reports/
+#   uv run train seed=1 training.stop=auc            # train one ensemble member
+# Data and the package are pulled with DVC (data/raw/chongqing, artifacts/omi_package).
+defaults:
+  - data: chongqing
+  - model: omi_cnn
+  - training: default
+  - _self_
+
+seed: 42
+package_dir: artifacts/omi_package   # models/ (3 .pt + model_card.json), reference/, data/
+
+inference:
+  device: auto                       # auto = cuda > mps > cpu, or e.g. cpu
+  batch_size: 64                     # small: fits a 3.4 GB RAM machine
+
+evaluation:
+  weights: [4, 8]                    # cost weights W; decision OMI if p >= 1/(1+W)
+  out_dir: reports/omi               # test.csv probabilities + 0/1 submission files per W
+  report: reports/omi_verification.json
+  # Acceptance criteria from artifacts/omi_package/PACKAGE_README.md. The expected values
+  # themselves are read from models/model_card.json and reference/, never from here.
+  auc_tolerance: 0.001
+  prob_tolerance: 1.0e-4
+  max_decision_diffs: {W4: 0, W8: 1}  # one test.csv ECG lies within 1e-4 of the W8 threshold
+  prob_decimals: 6                   # rounding of the written test.csv probabilities
+
+api:                                 # FastAPI service (src/ecgops/api.py, `uv run serve`)
+  default_weight: 4                  # W used for "decision" unless the request asks for another
+  max_batch_files: 32                # POST /predict/batch limit
+  prediction_log: logs/predictions.jsonl  # one JSON line per prediction (no raw signal)
+  samples_dir: samples               # the 3 example ECGs offered by the web page
+
+tracking:
+  mlflow:
+    enabled: true
+    tracking_uri: http://localhost:5000
+    experiment_name: ecgops-omi
+    registered_model_name: ecg-omi-ensemble
+    log_model: true                  # evaluate logs the pyfunc ensemble (only if all checks pass)
+    register_model: true             # ... and registers it as registered_model_name
+    connect_timeout: 10              # seconds to wait for the server before skipping MLflow
+  wandb:
+    enabled: false
+    project: ecgops
