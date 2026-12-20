@@ -101,7 +101,6 @@ an educational project, not a medical diagnostic tool.
 │   ├── raw/                   # PTBDB CSVs (tracked with DVC, not git)
 │   └── processed/
 ├── dockerfiles/
-│   ├── api.dockerfile         # FastAPI inference image
 │   ├── evaluate.dockerfile    # slim image that runs `evaluate`
 │   ├── mlflow.dockerfile      # MLflow tracking server image
 │   └── train.dockerfile       # image that runs `train`
@@ -174,33 +173,54 @@ uv run train --config-path "$PWD/outputs/2026-10-31/18-12-34/.hydra" --config-na
 
 ## Docker (PowerShell, from the repo root)
 
-Data, models and reports are mounted, not baked into the images. The MLflow stack from
-`docker-compose.yml` must be running for tracking; without it training logs a warning and
-continues.
+Two CPU-only images: `train` and `evaluate`. The Chongqing data and the OMI package are
+mounted read-only and are not baked into the images. Keep runs at `--memory=1g` and a
+batch size of 32 or less on a small machine.
 
 ```powershell
+docker build -f dockerfiles/evaluate.dockerfile -t ecgops-evaluate:latest .
+docker run --rm --memory=1g `
+  -v "${PWD}\data\raw\chongqing:/app/data/raw/chongqing:ro" `
+  -v "${PWD}\artifacts\omi_package:/app/artifacts/omi_package:ro" `
+  -v "${PWD}\reports:/app/reports" `
+  ecgops-evaluate:latest inference.batch_size=32 tracking.mlflow.enabled=false
+
 docker build -f dockerfiles/train.dockerfile -t ecgops-train:latest `
   --build-arg GIT_COMMIT=$(git rev-parse HEAD) --build-arg GIT_BRANCH=$(git branch --show-current) .
-docker run --rm --network ecgops_default -v "${PWD}\data:/app/data" -v "${PWD}\models:/app/models" `
-  ecgops-train:latest training.epochs=2 tracking.mlflow.tracking_uri=http://mlflow:5000
-
-docker build -f dockerfiles/evaluate.dockerfile -t ecgops-evaluate:latest .
-docker run --rm -v "${PWD}\data:/app/data" -v "${PWD}\models:/app/models" `
-  -v "${PWD}\reports:/app/reports" ecgops-evaluate:latest tracking.mlflow.enabled=false
+docker run --rm --memory=1g `
+  -v "${PWD}\data\raw\chongqing:/app/data/raw/chongqing:ro" `
+  -v "${PWD}\artifacts\omi_package:/app/artifacts/omi_package:ro" `
+  -v "${PWD}\models:/app/models" `
+  ecgops-train:latest training.epochs=1 training.limit=64 tracking.mlflow.enabled=false
 ```
 
-## Loading a registered model
+To track the run, start the MLflow stack with `docker compose up -d postgres minio minio-init mlflow`.
+Then add `--network ecgops_default` and `tracking.mlflow.tracking_uri=http://mlflow:5000`.
+CI (`docker.yml`) only builds the images: it has no data to run them with.
 
-```bash
-# PowerShell: $env:MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD = "false"
-export MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false
-uv run python -c "import mlflow, mlflow.pytorch, torch; mlflow.set_tracking_uri('http://localhost:5000'); m = mlflow.pytorch.load_model('models:/ecg-vgg1d/8'); print(torch.sigmoid(m(torch.rand(5, 1, 187))))"
+## MLflow: runs and the registered model
+
+- `uv run evaluate` logs a run named `evaluate` with these parts. Its params are the config
+  plus the device and the members. Its metrics are TEST_INT AUC, the W4/W8 metrics, the
+  platform calls, the decision differences and the max |dp|. Its artifacts are the
+  `verification/omi_verification.json` report and the `platform/` probabilities and
+  submissions. When every check passes, it also registers the pyfunc ensemble as
+  **`ecg-omi-ensemble`**. The model is the 3 state_dicts plus `model_card.json`. Its input
+  is `float32 (N, 12, 500)` in mV and its output is `float32 (N,)` = P(OMI). It includes a
+  signature and a 3-ECG input example.
+- `uv run research-summary` logs the package's research results (`reference/`:
+  final_config.json, platform_exp.json, exp_summary.csv) as the run `research-summary`.
+- `uv run registry-check` loads `models:/ecg-omi-ensemble/latest` from the registry and
+  scores TEST_INT in batches. It expects AUC 0.8800 and exits with 1 if the AUC differs.
+
+```powershell
+$env:MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD = "false"
+uv run python -c "import mlflow, numpy as np; mlflow.set_tracking_uri('http://localhost:5000'); m = mlflow.pyfunc.load_model('models:/ecg-omi-ensemble/latest'); print(m.predict(np.zeros((2, 12, 500), np.float32)))"
 ```
 
-`MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false` is needed on the host. Otherwise MLflow downloads
-artifacts through presigned MinIO URLs that use the compose-internal hostname `minio:9000`,
-which only resolves inside the Docker network. Version 8 is the current model; versions 1–7
-only accept a batch of one beat and are tagged `superseded`.
+`MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD=false` is needed on the host (`registry-check` sets
+it itself). Without it, MLflow downloads artifacts through presigned MinIO URLs. Those URLs
+use the compose-internal hostname `minio:9000`, which only resolves inside the Docker network.
 
 ## Profiling
 
