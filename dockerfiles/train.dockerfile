@@ -1,50 +1,67 @@
 # syntax=docker/dockerfile:1
-# Training image (M3). ENTRYPOINT is the `train` script, so any arguments after the image
-# name are Hydra overrides. Data and models are mounted at run time, never baked in.
+# Training image (M3): runs `train` (one BaselineCNN member of the OMI ensemble). Arguments
+# after the image name are Hydra overrides. Data and the package are mounted, never baked in;
+# the trained weights go to the mounted models/ folder.
 # Build and run from the repo root (PowerShell):
 #   docker build -f dockerfiles/train.dockerfile -t ecgops-train:latest `
 #     --build-arg GIT_COMMIT=$(git rev-parse HEAD) --build-arg GIT_BRANCH=$(git branch --show-current) .
-#   docker run --rm --network ecgops_default `
-#     -v "${PWD}\data:/app/data" -v "${PWD}\models:/app/models" `
-#     ecgops-train:latest training.epochs=2 tracking.mlflow.tracking_uri=http://mlflow:5000
+#   docker run --rm --memory=1g `
+#     -v "${PWD}\data\raw\chongqing:/app/data/raw/chongqing:ro" `
+#     -v "${PWD}\artifacts\omi_package:/app/artifacts/omi_package:ro" `
+#     -v "${PWD}\models:/app/models" `
+#     ecgops-train:latest training.epochs=1 training.limit=64 tracking.mlflow.enabled=false
+# With MLflow: --network ecgops_default and tracking.mlflow.tracking_uri=http://mlflow:5000.
 
-FROM python:3.12-slim
-
-# uv pinned to the same version as api.dockerfile (and the local uv).
+# ---- builder: install the locked dependencies with uv, then strip what is never imported ----
+FROM python:3.12-slim AS builder
 COPY --from=ghcr.io/astral-sh/uv:0.12.19 /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 \
+ENV UV_COMPILE_BYTECODE=0 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 
-# 1) Third-party dependencies only. These files rarely change, so Docker reuses this
-#    (large, slow) layer on every rebuild after a code change.
+# Same list as evaluate.dockerfile (see the comments there); torch is the CPU-only wheel.
+ARG SKIP_PACKAGES="--no-install-package sympy --no-install-package mpmath \
+    --no-install-package networkx --no-install-package pyarrow \
+    --no-install-package matplotlib --no-install-package pillow \
+    --no-install-package fonttools --no-install-package kiwisolver \
+    --no-install-package contourpy --no-install-package cycler \
+    --no-install-package pyparsing --no-install-package graphene \
+    --no-install-package graphql-core --no-install-package graphql-relay \
+    --no-install-package gunicorn --no-install-package huey \
+    --no-install-package waitress --no-install-package docker \
+    --no-install-package skops --no-install-package prettytable"
+
 COPY uv.lock pyproject.toml README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-default-groups --no-install-project
-
-# 2) Our code and Hydra configs, then install the ecgops package itself (non-editable).
-#    UV_COMPILE_BYTECODE=0 here: the dependencies were already compiled in step 1, and
-#    recompiling them would copy ~13k .pyc files into this layer a second time.
+    uv sync --frozen --no-default-groups --no-install-project $SKIP_PACKAGES
 COPY src/ src/
-COPY configs/ configs/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    UV_COMPILE_BYTECODE=0 uv sync --frozen --no-default-groups --no-editable
+    uv sync --frozen --no-default-groups --no-editable $SKIP_PACKAGES
 
-# 3) Run as an unprivileged user; it owns only the folders the run writes to.
-RUN useradd --create-home --uid 1000 appuser \
-    && mkdir -p data models outputs \
-    && chown appuser:appuser data models outputs
+RUN cd .venv/lib/python3.12/site-packages \
+    && rm -rf torch/include torch/share/cmake \
+    && find . -depth -type d \( -name tests -o -name __pycache__ \) -exec rm -rf {} + \
+    && cd /app && PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -c \
+    "import torch, mlflow, ecgops.train; print('torch', torch.__version__)"
+
+# ---- runtime: a fresh slim image with only the trimmed venv and the configs ----
+FROM python:3.12-slim
+RUN useradd --create-home --uid 1000 appuser
+WORKDIR /app
+COPY --from=builder /app/.venv /app/.venv
+COPY configs/ configs/
+RUN mkdir -p data/raw/chongqing artifacts/omi_package models outputs \
+    && chown appuser:appuser models outputs
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     ECGOPS_ROOT=/app \
     ECGOPS_CONFIG_DIR=/app/configs \
     MLFLOW_DISABLE_AGENT_HINT=1 \
     GIT_PYTHON_REFRESH=quiet
 
-# Git metadata for the MLflow tags (the image has no .git folder). Declared last so a new
-# commit only rebuilds this tiny layer.
 ARG GIT_COMMIT=unknown
 ARG GIT_BRANCH=unknown
 ENV ECGOPS_GIT_COMMIT=$GIT_COMMIT \
