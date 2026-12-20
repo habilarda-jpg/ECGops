@@ -32,6 +32,8 @@ tracking:
     tracking_uri: http://localhost:5000
     experiment_name: ecgops-omi
     registered_model_name: ecg-omi-ensemble
+    log_model: true                  # evaluate logs the pyfunc ensemble (only if all checks pass)
+    register_model: true             # ... and registers it as registered_model_name
     connect_timeout: 10              # seconds to wait for the server before skipping MLflow
   wandb:
     enabled: false

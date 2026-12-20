@@ -133,10 +133,22 @@ class ExperimentTracker:
         if self._wandb_run is not None:
             self._wandb_run.config.update(tags)
 
-    def log_artifact(self, path: str | Path) -> None:
-        self.mlflow_call("log_artifact", mlflow.log_artifact, str(path))
+    def log_params(self, params: dict[str, Any]) -> None:
+        self.mlflow_call("log_params", mlflow.log_params, params)
+        if self._wandb_run is not None:
+            self._wandb_run.config.update(params)
+
+    def log_artifact(self, path: str | Path, artifact_path: str | None = None) -> None:
+        self.mlflow_call("log_artifact", mlflow.log_artifact, str(path), artifact_path)
         if self._wandb_run is not None:
             self._wandb_run.save(str(path), policy="now")
+
+    def log_artifacts(self, directory: str | Path, artifact_path: str | None = None) -> None:
+        """Log every file of ``directory`` (MLflow only; W&B gets the files one by one)."""
+        self.mlflow_call("log_artifacts", mlflow.log_artifacts, str(directory), artifact_path)
+        if self._wandb_run is not None:
+            for path in sorted(Path(directory).glob("*")):
+                self._wandb_run.save(str(path), policy="now")
 
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
         failed = exc_type is not None

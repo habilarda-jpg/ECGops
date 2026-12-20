@@ -30,10 +30,43 @@ from ecgops.ensemble import (
     safe_auc,
     threshold_metrics,
 )
+from ecgops.registry import example_input, log_ensemble_model
 from ecgops.tracking import ExperimentTracker
 from ecgops.utils import CONFIG_DIR, abs_path, setup_logging
 
 log = logging.getLogger(__name__)
+
+
+def write_json(path: Path, data: dict[str, Any]) -> None:
+    """Pretty JSON with LF line endings and a final newline (stable under the pre-commit hooks)."""
+    text = json.dumps(data, indent=2, default=float) + "\n"
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def tracking_payload(report: dict[str, Any]) -> tuple[dict[str, Any], dict[str, float]]:
+    """MLflow params and metrics of a verification report.
+
+    Metrics: TEST_INT AUC and every threshold metric per W, the platform (test.csv) calls and
+    their differences from the package reference, the max |p| differences and all_ok (0/1).
+    """
+    ti, comp = report["test_int"], report["comparison"]
+    params = {"device": report["device"], "members": ",".join(report["members"])}
+    metrics: dict[str, float] = {
+        "test_int_auc": ti["auc"],
+        "test_int_auc_difference": ti["auc_difference"],
+        "test_int_max_abs_dp": comp["test_int_max_abs_dp"],
+        "test_csv_max_abs_dp": comp["test_csv_max_abs_dp"],
+        "all_checks_ok": float(report["all_ok"]),
+    }
+    for key in (k for k in ti if k.startswith("W")):
+        metrics |= {f"test_int_{key}_{m}": float(v) for m, v in ti[key].items()}
+        sub = comp[key]
+        metrics |= {
+            f"platform_{key}_called": sub["called"],
+            f"platform_{key}_reference_called": sub["reference_called"],
+            f"platform_{key}_n_differences": sub["n_differences"],
+        }
+    return params, metrics
 
 
 def _aligned(ours: pd.Series, reference: pd.Series, what: str) -> None:
@@ -73,12 +106,14 @@ def verify(cfg: DictConfig) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     ids = test_csv[["ecg_row_record", "ecg_med_record"]]
     ids.assign(p_omi_ensemble=np.round(p_csv, int(cfg.evaluation.prob_decimals))).to_csv(
-        out_dir / "test_csv_probs.csv", index=False
+        out_dir / "test_csv_probs.csv", index=False, lineterminator="\n"
     )
     decisions = {}
     for w in weights:
         decisions[w] = decide(p_csv, w)
-        ids.assign(OMI=decisions[w]).to_csv(out_dir / f"submission_W{w}.csv", index=False)
+        ids.assign(OMI=decisions[w]).to_csv(
+            out_dir / f"submission_W{w}.csv", index=False, lineterminator="\n"
+        )
         log.info("test.csv W%d: %d of %d called OMI", w, int(decisions[w].sum()), len(p_csv))
     log.info("Wrote test.csv probabilities and submissions to %s", out_dir)
 
@@ -164,7 +199,7 @@ def verify(cfg: DictConfig) -> dict[str, Any]:
     }
     report_path = abs_path(cfg.evaluation.report)
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(json.dumps(report, indent=2, default=float))
+    write_json(report_path, report)
     log.info("Max |p - reference p|: TEST_INT %.2e, test.csv %.2e", dp_int, dp_csv)
     return report
 
@@ -205,15 +240,18 @@ def main(cfg: DictConfig) -> None:
     log.info("Wrote %s and %s", report_path, abs_path(cfg.evaluation.out_dir))
 
     with ExperimentTracker(cfg, run_name="evaluate", run_type="evaluation") as tracker:
-        ti = report["test_int"]
-        metrics = {"test_int_auc": ti["auc"]}
-        for key in (k for k in ti if k.startswith("W")):
-            metrics |= {f"test_int_{key}_{m}": ti[key][m] for m in ("sens", "spec", "ppv", "f1")}
-        metrics |= {
-            k: report["comparison"][k] for k in ("test_int_max_abs_dp", "test_csv_max_abs_dp")
-        }
+        params, metrics = tracking_payload(report)
+        tracker.log_params(params)
         tracker.log_metrics(metrics)
-        tracker.log_artifact(report_path)
+        tracker.log_artifact(report_path, "verification")
+        tracker.log_artifacts(abs_path(cfg.evaluation.out_dir), "platform")
+        mlflow_cfg = cfg.tracking.mlflow
+        if tracker.use_mlflow and mlflow_cfg.log_model:
+            if report["all_ok"]:
+                name = mlflow_cfg.registered_model_name if mlflow_cfg.register_model else None
+                tracker.mlflow_call("log_model", log_ensemble_model, cfg, example_input(cfg), name)
+            else:
+                log.error("Checks failed: the ensemble is not logged or registered.")
     if not report["all_ok"]:
         sys.exit(1)
 

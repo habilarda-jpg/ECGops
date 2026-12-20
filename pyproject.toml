@@ -16,6 +16,8 @@ dependencies = [
 [project.scripts]
 train = "ecgops.train:main"
 evaluate = "ecgops.evaluate:main"
+registry-check = "ecgops.registry:main"
+research-summary = "ecgops.research_summary:main"
 
 [dependency-groups]
 dev = [
